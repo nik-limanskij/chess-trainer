@@ -1,0 +1,687 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>Шахматный тренажёр: не зевай!</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+  :root {
+    --light: #ebecd0;
+    --dark: #739552;
+    --accent: #f7c631;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; }
+  body {
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    background: #262421;
+    color: #e8e6e3;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+    /* безопасные отступы под чёлку и полосу жестов */
+    padding-top: calc(16px + env(safe-area-inset-top));
+    padding-bottom: calc(16px + env(safe-area-inset-bottom));
+    padding-left: calc(16px + env(safe-area-inset-left));
+    padding-right: calc(16px + env(safe-area-inset-right));
+  }
+  h1 { font-size: 20px; margin-bottom: 4px; }
+  .subtitle { font-size: 13px; color: #9a9892; margin-bottom: 12px; text-align: center; }
+  #hud {
+    display: flex;
+    gap: 18px;
+    align-items: center;
+    margin-bottom: 10px;
+    font-size: 16px;
+    background: #312e2b;
+    padding: 8px 16px;
+    border-radius: 10px;
+  }
+  #hud .danger {
+    color: #ff5b5b;
+    animation: blink 0.6s steps(2, start) infinite;
+  }
+  @keyframes blink { to { visibility: hidden; } }
+  #board {
+    display: grid;
+    grid-template-columns: repeat(8, min(52px, 10.5vw));
+    grid-template-rows: repeat(8, min(52px, 10.5vw));
+    border: 4px solid #3d3a37;
+    border-radius: 6px;
+    overflow: hidden;
+    user-select: none;
+    touch-action: manipulation;
+  }
+  .sq {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    position: relative;
+    line-height: 1;
+  }
+  .sq.light { background: var(--light); }
+  .sq.dark  { background: var(--dark); }
+  .sq.sel { outline: 3px solid var(--accent); outline-offset: -3px; z-index: 2; }
+  .sq.move::after {
+    content: "";
+    width: 26%;
+    height: 26%;
+    border-radius: 50%;
+    background: rgba(20, 85, 30, 0.55);
+    position: absolute;
+  }
+  .sq.cap::after {
+    content: "";
+    position: absolute;
+    inset: 4%;
+    border-radius: 50%;
+    border: 4px solid rgba(200, 30, 30, 0.75);
+    background: transparent;
+  }
+  .sq.lastfrom::before, .sq.lastto::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: rgba(247, 198, 49, 0.35);
+  }
+  .piece { width: 96%; height: 96%; pointer-events: none; margin-top: 1%; }
+  #panel {
+    margin-top: 12px;
+    display: flex;
+    gap: 10px;
+    align-items: center;
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+  button {
+    background: #81b64c;
+    color: #fff;
+    border: none;
+    padding: 10px 22px;
+    font-size: 15px;
+    border-radius: 8px;
+    cursor: pointer;
+    font-weight: 600;
+  }
+  button:hover { background: #8fbf56; }
+  button.secondary { background: #4a4743; }
+  #status {
+    margin-top: 8px;
+    font-size: 14px;
+    color: #c9c7c2;
+    min-height: 20px;
+    text-align: center;
+  }
+  #best { font-size: 13px; color: #9a9892; margin-top: 6px; }
+  .value { color: #a0d468; font-weight: 700; }
+  .value.neg { color: #ff8b81; }
+
+  #overlay {
+    position: fixed;
+    inset: 0;
+    background: rgba(0,0,0,0.75);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    z-index: 50;
+  }
+  #overlay .card {
+    background: #312e2b;
+    padding: 28px 36px;
+    border-radius: 14px;
+    text-align: center;
+    max-width: 340px;
+  }
+  #overlay .card h2 { margin-bottom: 10px; }
+  #overlay .card p { margin-bottom: 8px; font-size: 15px; }
+  #overlay .card .score-line { font-size: 22px; font-weight: 700; color: var(--accent); margin-bottom: 14px; }
+</style>
+</head>
+<body>
+  <h1>♞ Не зевай!</h1>
+  <div class="subtitle">Съел чёрного — очки по его цене. Потерял белого — минус его цена. Пешка до края доски — новый ферзь. Время вышло — конец партии.</div>
+
+  <div id="hud">
+    <span>Очки: <span class="value" id="score">0</span></span>
+    <span>⏱ <span id="timer">90</span></span>
+    <span>Белых: <span id="wcount">2</span></span>
+    <span>Чёрных: <span id="bcount">4</span></span>
+  </div>
+
+  <div id="board"></div>
+  <div id="status"></div>
+  <div id="panel">
+    <button id="startBtn">▶ Старт</button>
+    <button id="resetBtn" class="secondary">↺ Сброс</button>
+  </div>
+  <div id="best"></div>
+
+  <div id="overlay">
+    <div class="card">
+      <h2>Партия окончена</h2>
+      <p id="finalReason" style="font-weight:600"></p>
+      <div class="score-line" id="finalScore"></div>
+      <p id="bestLine"></p>
+      <button id="againBtn">Ещё раз!</button>
+    </div>
+  </div>
+
+<script>
+// ------------------ Telegram-обвязка ------------------
+const tg = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : null;
+
+if (tg) {
+  tg.ready();                 // сообщаем Telegram, что приложение загрузилось
+  tg.expand();                // разворачиваем на весь экран
+  if (tg.setHeaderColor) tg.setHeaderColor("#262421");
+  if (tg.setBackgroundColor) tg.setBackgroundColor("#262421");
+}
+
+function haptic(kind) {
+  if (!tg || !tg.HapticFeedback) return;
+  if (kind === "capture") tg.HapticFeedback.impactOccurred("medium");
+  else if (kind === "loss") tg.HapticFeedback.notificationOccurred("error");
+  else if (kind === "end") tg.HapticFeedback.notificationOccurred("warning");
+}
+
+// ------------------ Настройки ------------------
+const START_WHITE = 2;      // сколько белых на старте
+const START_BLACK = 4;      // сколько чёрных на старте
+const AI_DELAY = 450;       // пауза хода ИИ, мс
+const AI_AGGRO = 0.7;       // вероятность агрессивного хода ИИ
+const TIME_LIMIT = 90;      // длительность партии, секунд
+
+// Стандартная шахматная ценность фигур
+const PIECE_POINTS = { q: 9, r: 5, b: 3, n: 3, p: 1 };
+const PIECE_NAMES = { q: "ферзь", r: "ладья", b: "слон", n: "конь", p: "пешка" };
+
+// Набор cburnett (как в Lichess), инлайн-SVG, viewBox 0 0 45 45
+// F — заливка корпуса, S — контур, D — цвет внутренних деталей
+const CBN = {
+  q: (F, S, D) =>
+    '<g fill="' + F + '" stroke="' + S + '" stroke-width="1.5" stroke-linejoin="round">' +
+    '<circle cx="6" cy="12" r="2"/><circle cx="14" cy="9" r="2"/><circle cx="22.5" cy="8" r="2"/>' +
+    '<circle cx="31" cy="9" r="2"/><circle cx="39" cy="12" r="2"/>' +
+    '<path d="M9 26c8.5-1.5 21-1.5 27 0l2.5-12.5L31 25l-.3-14.1-5.2 13.6-3-14.5-3 14.5-5.2-13.6L14 25 6.5 13.5 9 26z" stroke-linecap="butt"/>' +
+    '<path d="M9 26c0 2 1.5 2 2.5 4 1 1.5 1 1 .5 3.5-1.5 1-1.5 2.5-1.5 2.5-1.5 1.5.5 2.5.5 2.5 6.5 1 16.5 1 23 0 0 0 1.5-1 0-2.5 0 0 .5-1.5-1-2.5-.5-2.5-.5-2 .5-3.5 1-2 2.5-2 2.5-4-8.5-1.5-18.5-1.5-27 0z" stroke-linecap="butt"/>' +
+    '<path d="M11.5 30c3.5-1 18.5-1 22 0M12 33.5c6-1 15-1 21 0" stroke="' + D + '" fill="none"/>' +
+    '</g>',
+  r: (F, S, D) =>
+    '<g fill="' + F + '" stroke="' + S + '" stroke-width="1.5" stroke-linejoin="round">' +
+    '<path d="M9 39h27v-3H9v3zm3-3v-4h21v4H12zm-1-22V9h4v2h5V9h5v2h5V9h4v5" stroke-linecap="butt"/>' +
+    '<path d="M34 14l-3 3H14l-3-3"/>' +
+    '<path d="M31 17v12.5H14V17" stroke-linecap="butt" stroke-linejoin="miter"/>' +
+    '<path d="M31 29.5l1.5 2.5h-20l1.5-2.5"/>' +
+    '<path d="M11 14h23" fill="none" stroke-linejoin="miter"/>' +
+    '</g>',
+  b: (F, S, D) =>
+    '<g fill="' + F + '" stroke="' + S + '" stroke-width="1" stroke-linecap="round">' +
+    '<path d="M9 36c3.39-.97 10.11.43 13.5-2 3.39 2.43 10.11 1.03 13.5 2 0 0 1.65.54 3 2-.68.97-1.65.99-3 .5-3.39-.97-10.11.46-13.5-1-3.39 1.46-10.11.03-13.5 1-1.354.49-2.323.47-3-.5 1.354-1.94 3-2 3-2z"/>' +
+    '<path d="M15 32c2.5 2.5 12.5 2.5 15 0 .5-1.5 0-2 0-2 0-2.5-2.5-4-2.5-4 5.5-1.5 6-11.5-5-15.5-11 4-10.5 14-5 15.5 0 0-2.5 1.5-2.5 4 0 0-.5.5 0 2z"/>' +
+    '<path d="M25 8a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0z"/>' +
+    '<path d="M17.5 26h10M15 30h15m-7.5-14.5v5M20 18h5" stroke="' + D + '" stroke-linejoin="miter"/>' +
+    '</g>',
+  n: (F, S, D) =>
+    '<g fill="' + F + '" stroke="' + S + '" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">' +
+    '<path d="M22 10c10.5 1 16.5 8 16 29H15c0-9 10-6.5 8-21"/>' +
+    '<path d="M24 18c.38 2.91-5.55 7.37-8 9-3 2-2.82 4.34-5 4-1.042-.94 1.41-3.04 0-3-1 0 .19 1.23-1 2-1 0-4.003 1-4-4 0-2 6-12 6-12s1.89-1.9 2-3.5c-.73-.994-.5-2-.5-3 1-1 3 2.5 3 2.5h2s.78-1.992 2.5-3c1 0 1 3 1 3"/>' +
+    '<path d="M9.5 25.5a.5.5 0 1 1-1 0 .5.5 0 1 1 1 0zm5.433-9.753a.5 1.5 30 1 1-.866-.5.5 1.5 30 1 1 .866.5z" fill="' + D + '" stroke="' + D + '" stroke-width="1.5"/>' +
+    '<path d="M24.55 10.4c-.45 1 .45 2 .45 2M27.1 9c-.45 1 .45 2 .45 2M30.4 9.13c-.45 1 .45 2 .45 2" fill="none" stroke="' + D + '" stroke-width="1"/>' +
+    '</g>',
+  p: (F, S, D) =>
+    '<g fill="' + F + '" stroke="' + S + '" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">' +
+    '<path d="M22.5 9c-2.21 0-4 1.79-4 4 0 .89.29 1.71.78 2.38C17.33 16.5 16 18.59 16 21c0 2.03.94 3.84 2.41 5.03-3 1.06-7.41 5.55-7.41 13.47h23c0-7.92-4.41-12.41-7.41-13.47 1.47-1.19 2.41-3 2.41-5.03 0-2.41-1.33-4.5-3.28-5.62.49-.67.78-1.49.78-2.38 0-2.21-1.79-4-4-4z"/>' +
+    '</g>'
+};
+
+function pieceSVG(color, type) {
+  const F = color === "w" ? "#f8f7f2" : "#26221e";
+  const S = color === "w" ? "#2f2c26" : "#14120f";
+  const D = color === "w" ? "#2f2c26" : "#ececec";
+  return `<svg viewBox="0 0 45 45" class="piece" aria-hidden="true">${CBN[type](F, S, D)}</svg>`;
+}
+
+const POOL = ["q", "r", "b", "n", "p"];
+
+// ------------------ Состояние ------------------
+const boardEl = document.getElementById("board");
+const statusEl = document.getElementById("status");
+const scoreEl = document.getElementById("score");
+const bestEl = document.getElementById("best");
+const overlay = document.getElementById("overlay");
+
+let pieces = [];        // {r, c, color, type, justSpawned}
+let selected = null;    // {r, c}
+let legal = { moves: [], caps: [] };
+let lastMove = null;    // {from:{r,c}, to:{r,c}}
+let score = 0;
+let running = false;
+let turn = "w";
+let busy = false;       // блокировка кликов на время хода ИИ
+let best = Number(localStorage.getItem("trainer_best") || 0);
+let timeLeft = TIME_LIMIT;
+let timerId = null;
+
+const inBoard = (r, c) => r >= 0 && r < 8 && c >= 0 && c < 8;
+const at = (r, c) => pieces.find(p => p.r === r && p.c === c);
+
+// ------------------ Ходы фигур ------------------
+function pieceMoves(p) {
+  const moves = [], caps = [];
+  const ORTHO = [[-1,0],[1,0],[0,-1],[0,1]];
+  const DIAG  = [[-1,-1],[-1,1],[1,-1],[1,1]];
+
+  if (p.type === "p") {
+    // пешка: только вперёд, бьёт по диагонали
+    const dr = p.color === "w" ? -1 : 1;
+    if (inBoard(p.r + dr, p.c) && !at(p.r + dr, p.c)) moves.push([p.r + dr, p.c]);
+    for (const dc of [-1, 1]) {
+      const r = p.r + dr, c = p.c + dc;
+      if (!inBoard(r, c)) continue;
+      const t = at(r, c);
+      if (t && t.color !== p.color) caps.push([r, c]);
+    }
+    return { moves, caps };
+  }
+
+  if (p.type === "n") {
+    for (const [dr, dc] of [[1,2],[2,1],[-1,2],[-2,1],[1,-2],[2,-1],[-1,-2],[-2,-1]]) {
+      const r = p.r + dr, c = p.c + dc;
+      if (!inBoard(r, c)) continue;
+      const t = at(r, c);
+      if (!t) moves.push([r, c]);
+      else if (t.color !== p.color) caps.push([r, c]);
+    }
+    return { moves, caps };
+  }
+
+  let allDirs = [];
+  if (p.type === "r") allDirs = ORTHO;
+  else if (p.type === "b") allDirs = DIAG;
+  else if (p.type === "q") allDirs = ORTHO.concat(DIAG);
+
+  for (const [dr, dc] of allDirs) {
+    let r = p.r + dr, c = p.c + dc;
+    while (inBoard(r, c)) {
+      const t = at(r, c);
+      if (!t) moves.push([r, c]);
+      else {
+        if (t.color !== p.color) caps.push([r, c]);
+        break;
+      }
+      r += dr; c += dc;
+    }
+  }
+  return { moves, caps };
+}
+
+// ------------------ Превращение пешки ------------------
+function maybePromote(p) {
+  if (p.type === "p" && ((p.color === "w" && p.r === 0) || (p.color === "b" && p.r === 7))) {
+    p.type = "q";
+    p.justSpawned = false;
+    return true;
+  }
+  return false;
+}
+
+// ------------------ Генерация позиции ------------------
+function randCell(taken) {
+  let r, c, guard = 0;
+  do {
+    r = Math.floor(Math.random() * 8);
+    c = Math.floor(Math.random() * 8);
+    guard++;
+  } while (taken.some(t => t.r === r && t.c === c) && guard < 200);
+  return { r, c };
+}
+
+function threatensWhite(p) {
+  // вернёт белую фигуру, которую атакует чёрный p
+  const { caps } = pieceMoves(p);
+  for (const [r, c] of caps) {
+    const t = pieces.find(x => x.r === r && x.c === c && x.color === "w");
+    if (t) return t;
+  }
+  return null;
+}
+
+function newGame() {
+  pieces = [];
+  const taken = [];
+  for (let i = 0; i < START_WHITE; i++) {
+    const cell = randCell(taken);
+    taken.push(cell);
+    pieces.push({ r: cell.r, c: cell.c, color: "w", type: POOL[Math.floor(Math.random() * POOL.length)], justSpawned: false });
+  }
+  for (let i = 0; i < START_BLACK - 1; i++) {
+    const cell = randCell(taken);
+    taken.push(cell);
+    pieces.push({ r: cell.r, c: cell.c, color: "b", type: POOL[Math.floor(Math.random() * POOL.length)], justSpawned: false });
+  }
+  // последняя чёрная — обязательно атакует белую
+  let placed = false;
+  for (let attempt = 0; attempt < 300 && !placed; attempt++) {
+    const cell = randCell(taken);
+    const type = POOL[Math.floor(Math.random() * POOL.length)];
+    const probe = { r: cell.r, c: cell.c, color: "b", type, justSpawned: false };
+    if (threatensWhite(probe)) {
+      pieces.push(probe);
+      placed = true;
+    }
+  }
+  if (!placed) {
+    // запасной вариант: ферзь рядом с белой фигурой
+    const w = pieces.find(p => p.color === "w");
+    const spots = [[w.r+1,w.c],[w.r-1,w.c],[w.r,w.c+1],[w.r,w.c-1]];
+    const ok = spots.find(([r,c]) => inBoard(r,c) && !at(r,c));
+    if (ok) pieces.push({ r: ok[0], c: ok[1], color: "b", type: "q", justSpawned: false });
+  }
+
+  score = 0;
+  selected = null;
+  lastMove = null;
+  running = true;
+  busy = false;
+  turn = "w";
+  overlay.style.display = "none";
+  statusEl.textContent = "Кто-то из чёрных уже целится в твою фигуру. Найди угрозу!";
+  updateHud();
+  render();
+  saveBest();
+  startTimer();
+}
+
+// ------------------ Отрисовка ------------------
+function render() {
+  boardEl.innerHTML = "";
+  for (let r = 0; r < 8; r++) {
+    for (let c = 0; c < 8; c++) {
+      const sq = document.createElement("div");
+      sq.className = "sq " + ((r + c) % 2 ? "dark" : "light");
+      sq.dataset.r = r;
+      sq.dataset.c = c;
+
+      if (lastMove) {
+        if (lastMove.from.r === r && lastMove.from.c === c) sq.classList.add("lastfrom");
+        if (lastMove.to.r === r && lastMove.to.c === c) sq.classList.add("lastto");
+      }
+      if (selected && selected.r === r && selected.c === c) sq.classList.add("sel");
+      if (selected) {
+        if (legal.moves.some(m => m[0] === r && m[1] === c)) sq.classList.add("move");
+        if (legal.caps.some(m => m[0] === r && m[1] === c)) sq.classList.add("cap");
+      }
+
+      const p = at(r, c);
+      if (p) {
+        sq.innerHTML = pieceSVG(p.color, p.type);
+        sq.title = (p.color === "w" ? "Белый " : "Чёрный ") + PIECE_NAMES[p.type];
+      }
+      sq.addEventListener("click", onSquareClick);
+      boardEl.appendChild(sq);
+    }
+  }
+}
+
+function updateHud() {
+  scoreEl.textContent = score;
+  document.getElementById("wcount").textContent = pieces.filter(p => p.color === "w").length;
+  document.getElementById("bcount").textContent = pieces.filter(p => p.color === "b").length;
+  bestEl.textContent = best ? `Рекорд: ${best}` : "";
+}
+
+// ------------------ Клики ------------------
+function onSquareClick(e) {
+  if (!running || busy) return;
+  const r = +e.currentTarget.dataset.r;
+  const c = +e.currentTarget.dataset.c;
+  const p = at(r, c);
+
+  if (selected) {
+    if (legal.caps.some(m => m[0] === r && m[1] === c)) {
+      doPlayerCapture(r, c);
+      return;
+    }
+    if (legal.moves.some(m => m[0] === r && m[1] === c)) {
+      const from = { r: selected.r, c: selected.c };
+      const mover = at(from.r, from.c);
+      lastMove = { from, to: { r, c } };
+      mover.r = r; mover.c = c;
+      selected = null;
+      legal = { moves: [], caps: [] };
+      turn = "b";
+      statusEl.textContent = maybePromote(mover)
+        ? "Пешка дошла до края — теперь это ферзь! Ход чёрных…"
+        : "Ход чёрных…";
+      render();
+      updateHud();
+      setTimeout(aiMove, AI_DELAY);
+      return;
+    }
+  }
+
+  if (p && p.color === "w") {
+    selected = { r, c };
+    legal = pieceMoves(p);
+    render();
+  } else {
+    selected = null;
+    legal = { moves: [], caps: [] };
+    render();
+  }
+}
+
+function doPlayerCapture(r, c) {
+  const victim = at(r, c);
+  const pts = PIECE_POINTS[victim.type];
+  const from = { r: selected.r, c: selected.c };
+  const capturer = at(from.r, from.c);
+
+  score += pts;
+  pieces = pieces.filter(p => p !== victim);
+  spawnPiece("b");
+  haptic("capture");
+
+  lastMove = { from, to: { r, c } };
+  capturer.r = r; capturer.c = c;
+  selected = null;
+  legal = { moves: [], caps: [] };
+
+  const promoted = maybePromote(capturer);
+  statusEl.innerHTML = `Съел чёрного (${PIECE_NAMES[victim.type]}): <span class="value">+${pts}</span>` +
+    (promoted ? " — пешка стала ферзём!" : "");
+  turn = "b";
+  updateHud();
+  render();
+  if (running) setTimeout(aiMove, AI_DELAY);
+}
+
+function spawnPiece(color) {
+  const empty = [];
+  for (let r = 0; r < 8; r++) for (let c = 0; c < 8; c++) if (!at(r, c)) empty.push([r, c]);
+  if (!empty.length) return;
+  const [r, c] = empty[Math.floor(Math.random() * empty.length)];
+  pieces.push({ r, c, color, type: POOL[Math.floor(Math.random() * POOL.length)], justSpawned: true });
+}
+
+// ------------------ ИИ ------------------
+function aiMove() {
+  if (!running) return;
+  busy = true;
+
+  const collectCaptures = (pool) => {
+    const caps = [];
+    for (const p of pool) {
+      const { caps: cc } = pieceMoves(p);
+      for (const [r, c] of cc) {
+        const t = at(r, c);
+        if (t && t.color === "w") caps.push({ p, r, c, victim: t });
+      }
+    }
+    return caps;
+  };
+  const collectMoves = (pool) => {
+    const mv = [];
+    for (const p of pool) {
+      const { moves } = pieceMoves(p);
+      for (const [r, c] of moves) mv.push({ p, r, c });
+    }
+    return mv;
+  };
+
+  // Основной пул: чёрные, которые успели «разойтись» после спавна
+  let movable = pieces.filter(x => x.color === "b" && !x.justSpawned);
+  let captures = collectCaptures(movable);
+
+  // Аварийный режим: если у «разошедшихся» чёрных нет ни взятий, ни ходов —
+  // в дело идут все чёрные, даже свежеспавненные, даже под ударом белых.
+  // Это закрывает дедлок «съедены все старые чёрные — доска застыла».
+  if (!captures.length && !collectMoves(movable).length) {
+    movable = pieces.filter(x => x.color === "b");
+    captures = collectCaptures(movable);
+  }
+
+  // 1. взятия — приоритет
+  if (captures.length) {
+    const maxValue = Math.max(...captures.map(x => PIECE_POINTS[x.victim.type]));
+    const top = captures.filter(x => PIECE_POINTS[x.victim.type] === maxValue);
+    const pick = top[Math.floor(Math.random() * top.length)];
+    aiCapture(pick);
+    return;
+  }
+
+  // 2. нет взятий — ходим: агрессивно с вероятностью AI_AGGRO, иначе случайно
+  const allMoves = collectMoves(movable);
+  if (!allMoves.length) {
+    // единственный случай простоя: физически нет ни одного свободного хода
+    busy = false;
+    turn = "w";
+    statusEl.textContent = "Чёрные полностью заблокированы. Твой ход!";
+    return;
+  }
+
+  const aggressive = allMoves.filter(m => {
+    const snapshot = pieces.map(x => ({ ...x }));
+    const mover = snapshot.find(x => x.r === m.p.r && x.c === m.p.c);
+    mover.r = m.r; mover.c = m.c;
+    const saved = pieces;
+    pieces = snapshot;
+    const threat = threatensWhite(mover) !== null;
+    pieces = saved;
+    return threat;
+  });
+
+  let choice;
+  if (aggressive.length && Math.random() < AI_AGGRO) {
+    choice = aggressive[Math.floor(Math.random() * aggressive.length)];
+  } else {
+    choice = allMoves[Math.floor(Math.random() * allMoves.length)];
+  }
+
+  const mover = at(choice.p.r, choice.p.c);
+  lastMove = { from: { r: mover.r, c: mover.c }, to: { r: choice.r, c: choice.c } };
+  mover.r = choice.r; mover.c = choice.c;
+  mover.justSpawned = false;  // сходив, фигура «разошлась»
+  const promoted = maybePromote(mover);
+  busy = false;
+  turn = "w";
+  statusEl.textContent = promoted
+    ? "Чёрная пешка прошла доску и стала ферзём. Осторожнее!"
+    : "Твой ход.";
+  render();
+  updateHud();
+}
+
+function aiCapture(pick) {
+  const victim = pick.victim;
+  const pts = PIECE_POINTS[victim.type];
+  const from = { r: pick.p.r, c: pick.p.c };
+
+  score -= pts;
+  pieces = pieces.filter(p => p !== victim);
+  spawnPiece("w");
+  haptic("loss");
+
+  lastMove = { from, to: { r: victim.r, c: victim.c } };
+  pick.p.r = victim.r; pick.p.c = victim.c;
+  pick.p.justSpawned = false;
+  const promoted = maybePromote(pick.p);
+  busy = false;
+  turn = "w";
+
+  statusEl.innerHTML = `Чёрные забрали твоего (${PIECE_NAMES[victim.type]}): <span class="value neg">−${pts}</span>` +
+    (promoted ? " — и их пешка стала ферзём!" : "");
+  updateHud();
+  render();
+}
+
+// ------------------ Таймер и конец партии ------------------
+function startTimer() {
+  timeLeft = TIME_LIMIT;
+  updateTimerHud();
+  clearInterval(timerId);
+  timerId = setInterval(() => {
+    timeLeft--;
+    updateTimerHud();
+    if (timeLeft <= 0) {
+      clearInterval(timerId);
+      endGame();
+    }
+  }, 1000);
+}
+
+function stopTimer() {
+  clearInterval(timerId);
+  timerId = null;
+}
+
+function updateTimerHud() {
+  const el = document.getElementById("timer");
+  el.textContent = timeLeft;
+  el.classList.toggle("danger", timeLeft <= 10);
+}
+
+function endGame() {
+  if (!running) return;
+  running = false;
+  stopTimer();
+  haptic("end");
+  best = Math.max(best, score);
+  saveBest();
+  document.getElementById("finalReason").textContent = "⏰ Время вышло!";
+  document.getElementById("finalScore").textContent = `Очки: ${score}`;
+  document.getElementById("bestLine").textContent =
+    score >= best && score > 0 ? "🎉 Новый рекорд!" : `Рекорд: ${best}`;
+  overlay.style.display = "flex";
+  updateHud();
+}
+
+function saveBest() {
+  localStorage.setItem("trainer_best", String(Math.max(best, score)));
+}
+
+// ------------------ Кнопки ------------------
+document.getElementById("startBtn").addEventListener("click", newGame);
+document.getElementById("resetBtn").addEventListener("click", () => {
+  pieces = []; selected = null; lastMove = null;
+  score = 0; running = false; busy = false;
+  stopTimer();
+  timeLeft = TIME_LIMIT;
+  updateTimerHud();
+  statusEl.textContent = "Нажми «Старт», чтобы начать партию.";
+  updateHud(); render();
+});
+document.getElementById("againBtn").addEventListener("click", newGame);
+
+// стартовый рендер пустой доски
+render();
+updateHud();
+statusEl.textContent = "Нажми «Старт», чтобы начать партию.";
+</script>
+</body>
+</html>
