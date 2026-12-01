@@ -182,6 +182,57 @@
   }
   #help .help-body p { margin-bottom: 8px; }
   #help button { width: 100%; }
+
+  /* карточка «Рейтинг» */
+  #lb {
+    position: fixed;
+    inset: 0;
+    background: rgba(0,0,0,0.75);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    z-index: 60;
+  }
+  #lb .card {
+    background: #312e2b;
+    padding: 24px 20px;
+    border-radius: 14px;
+    max-width: 380px;
+    width: 94%;
+    text-align: center;
+  }
+  #lb h2 { margin-bottom: 12px; }
+  #lb .lb-body {
+    max-height: 50vh;
+    overflow-y: auto;
+    margin-bottom: 16px;
+  }
+  #lb table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 14px;
+  }
+  #lb td { padding: 6px 4px; border-bottom: 1px solid #4a4743; text-align: left; }
+  #lb td.num { width: 28px; color: #9a9892; }
+  #lb td.pts { text-align: right; color: var(--accent); font-weight: 700; }
+  #lb tr.me td { background: rgba(247, 198, 49, 0.12); }
+  #lb .avatar {
+    width: 28px; height: 28px;
+    border-radius: 50%;
+    vertical-align: middle;
+    background: #4a4743;
+    object-fit: cover;
+  }
+  #lb .avatar.letter {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: #fff;
+    font-weight: 700;
+    font-size: 13px;
+  }
+  #lb button { width: 100%; }
+  #lb .empty { color: #9a9892; font-size: 14px; padding: 16px 0; }
 </style>
 </head>
 <body>
@@ -199,6 +250,7 @@
   <div id="status"></div>
   <div id="panel">
     <button id="startBtn">▶ Старт</button>
+    <button id="lbBtn" class="secondary" title="Рейтинг">🏆 Рейтинг</button>
     <button id="helpBtn" class="secondary" title="Как играть">?</button>
     <button id="resetBtn" class="secondary">↺ Сброс</button>
   </div>
@@ -234,6 +286,14 @@
     </div>
   </div>
 
+  <div id="lb">
+    <div class="card">
+      <h2>🏆 Топ-10 игроков</h2>
+      <div class="lb-body" id="lbBody"><div class="empty">Загружаю рейтинг…</div></div>
+      <button id="lbClose">Закрыть</button>
+    </div>
+  </div>
+
 <script>
 // ------------------ Telegram-обвязка ------------------
 const tg = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : null;
@@ -252,17 +312,42 @@ function haptic(kind) {
   else if (kind === "end") tg.HapticFeedback.notificationOccurred("warning");
 }
 
-// ------------------ Статистика установок ------------------
-// ⬅ СЮДА ССЫЛКУ: замени ТВОЙ_АДРЕС на адрес из Google Apps Script,
-// он вида https://script.google.com/macros/s/АБВГД/exec
-const STATS_URL = "https://script.google.com/macros/s/ТВОЙ_АДРЕС/exec";
+// ------------------ Статистика (Supabase) ------------------
+const SUPABASE_URL = "https://epxobiceummsnfefnnje.supabase.co";
+const SUPABASE_KEY = "sb_publishable_6281sJx0pB6U2KjOt1_6ug_-aK45psj";
+
+async function sendStats(p_id, p_name, p_photo, p_score) {
+  try {
+    await fetch(SUPABASE_URL + "/rest/v1/rpc/submit_score", {
+      method: "POST",
+      headers: {
+        "apikey": SUPABASE_KEY,
+        "Authorization": "Bearer " + SUPABASE_KEY,
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({
+        p_id: Number(p_id),
+        p_name: p_name || null,
+        p_photo: p_photo || null,
+        p_score: Number(p_score) || 0
+      }),
+      keepalive: true   // запрос доживает до закрытия вкладки
+    });
+  } catch (err) {
+    // тихо глотаем: игра не должна ломаться из-за статистики
+  }
+}
 
 function reportInstall() {
-  // считаем только запуски внутри Telegram, браузерные не в счёт
-  if (!tg || !tg.initData || !tg.initDataUnsafe || !tg.initDataUnsafe.user) return;
+  if (!tg || !tg.initDataUnsafe || !tg.initDataUnsafe.user) return;
   const u = tg.initDataUnsafe.user;
-  const url = STATS_URL + "?id=" + u.id + "&name=" + encodeURIComponent(u.first_name || "");
-  fetch(url, { mode: "no-cors" }).catch(() => {}); // ошибка сети не должна ломать игру
+  setTimeout(() => sendStats(u.id, u.first_name, u.photo_url, 0), 300);
+}
+
+function reportScore(finalScore) {
+  if (!tg || !tg.initDataUnsafe || !tg.initDataUnsafe.user) return;
+  const u = tg.initDataUnsafe.user;
+  sendStats(u.id, u.first_name, u.photo_url, finalScore);
 }
 
 reportInstall();
@@ -333,6 +418,8 @@ const scoreEl = document.getElementById("score");
 const bestEl = document.getElementById("best");
 const overlay = document.getElementById("overlay");
 const helpOverlay = document.getElementById("help");
+const lbOverlay = document.getElementById("lb");
+const lbBody = document.getElementById("lbBody");
 
 let pieces = [];        // {r, c, color, type, justSpawned}
 let selected = null;    // {r, c}
@@ -345,7 +432,7 @@ let busy = false;       // блокировка кликов на время х�
 let best = Number(localStorage.getItem("trainer_best") || 0);
 let timeLeft = TIME_LIMIT;
 let timerId = null;
-let helpPaused = false; // таймер стоит, пока открыта карточка правил
+let helpPaused = false; // таймер стоит, пока открыта карточка правил или рейтинг
 
 const inBoard = (r, c) => r >= 0 && r < 8 && c >= 0 && c < 8;
 const at = (r, c) => pieces.find(p => p.r === r && p.c === c);
@@ -540,8 +627,10 @@ function updateHud() {
 
 // ------------------ Клики ------------------
 function onSquareClick(e) {
-  // во время открытой карточки правил доска не реагирует
-  if (!running || busy || helpOverlay.style.display === "flex") return;
+  // во время открытой карточки правил или рейтинга доска не реагирует
+  if (!running || busy ||
+      helpOverlay.style.display === "flex" ||
+      lbOverlay.style.display === "flex") return;
   const r = +e.currentTarget.dataset.r;
   const c = +e.currentTarget.dataset.c;
   const p = at(r, c);
@@ -767,6 +856,7 @@ function endGame() {
   haptic("end");
   best = Math.max(best, score);
   saveBest();
+  reportScore(score);
   document.getElementById("finalReason").textContent = "⏰ Время вышло!";
   document.getElementById("finalScore").textContent = `Очки: ${score}`;
   document.getElementById("bestLine").textContent =
@@ -790,9 +880,56 @@ function showHelp() {
 
 function hideHelp() {
   helpOverlay.style.display = "none";
+  resumeIfPaused();
+}
+
+// ------------------ Карточка «Рейтинг» ------------------
+function showLeaderboard() {
+  if (running && timerId) {
+    stopTimer();          // та же пауза, что у карточки правил
+    helpPaused = true;
+  }
+  lbOverlay.style.display = "flex";
+  lbBody.innerHTML = '<div class="empty">Загружаю рейтинг…</div>';
+
+  fetch(SUPABASE_URL + "/rest/v1/players?select=name,photo_url,best_score&order=best_score.desc&limit=10", {
+    headers: {
+      "apikey": SUPABASE_KEY,
+      "Authorization": "Bearer " + SUPABASE_KEY
+    }
+  })
+    .then(r => r.json())
+    .then(top => {
+      if (!top.length) {
+        lbBody.innerHTML = '<div class="empty">Пока никто не сыграл. Будь первым!</div>';
+        return;
+      }
+      let html = '<table>';
+      top.forEach((row, i) => {
+        const medal = ["🥇", "🥈", "🥉"][i] || (i + 1);
+        const av = row.photo_url
+          ? `<img class="avatar" src="${row.photo_url}" alt="">`
+          : `<span class="avatar letter">${((row.name || "?")[0] || "?").toUpperCase()}</span>`;
+        html += `<tr><td class="num">${medal}</td>` +
+          `<td>${av} ${row.name || "Игрок"}</td><td class="pts">${row.best_score}</td></tr>`;
+      });
+      html += '</table>';
+      lbBody.innerHTML = html;
+    })
+    .catch(() => {
+      lbBody.innerHTML = '<div class="empty">Не удалось загрузить рейтинг. Проверь интернет и попробуй ещё раз.</div>';
+    });
+}
+
+function hideLb() {
+  lbOverlay.style.display = "none";
+  resumeIfPaused();
+}
+
+// общий механизм возобновления таймера после паузы
+function resumeIfPaused() {
   if (helpPaused) {
     helpPaused = false;
-    // продолжаем отсчёт с оставшегося времени
     clearInterval(timerId);
     timerId = setInterval(() => {
       timeLeft--;
@@ -806,6 +943,12 @@ document.getElementById("helpBtn").addEventListener("click", showHelp);
 document.getElementById("helpClose").addEventListener("click", hideHelp);
 helpOverlay.addEventListener("click", (e) => {
   if (e.target === helpOverlay) hideHelp();   // клик по тёмному фону тоже закрывает
+});
+
+document.getElementById("lbBtn").addEventListener("click", showLeaderboard);
+document.getElementById("lbClose").addEventListener("click", hideLb);
+lbOverlay.addEventListener("click", (e) => {
+  if (e.target === lbOverlay) hideLb();
 });
 
 // правила показываем сразу при открытии игры
