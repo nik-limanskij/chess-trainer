@@ -121,6 +121,18 @@
   .value { color: #a0d468; font-weight: 700; }
   .value.neg { color: #ff8b81; }
 
+  /* подпись автора и кнопка связи */
+  #footer {
+    margin-top: 12px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+  }
+  #footer .credit { font-size: 13px; color: #9a9892; }
+  #footer .credit a { color: #a0d468; text-decoration: none; }
+  #footer button { padding: 6px 14px; font-size: 13px; }
+
   #overlay {
     position: fixed;
     inset: 0;
@@ -192,6 +204,11 @@
   </div>
   <div id="best"></div>
 
+  <div id="footer">
+    <div class="credit">Создатель игры: <a href="https://t.me/ibo_kto_imeet_tomy_dano_budet" target="_blank">@tot_samyj_kloun</a></div>
+    <button id="contactBtn" class="secondary">✉ Написать автору</button>
+  </div>
+
   <div id="overlay">
     <div class="card">
       <h2>Игра окончена</h2>
@@ -210,7 +227,7 @@
         <p><b>Очки.</b> Съел чёрного — плюс его цена: пешка 1, конь и слон 3, ладья 5, ферзь 9. Чёрные съели твоего — минус столько же.</p>
         <p><b>Фигуры не кончаются.</b> Вместо каждой съеденной сразу появляется новая — и у тебя, и у чёрных.</p>
         <p><b>Новичок замирает.</b> Свежая фигура один ход стоит на месте и не нападает — используй эту паузу.</p>
-        <p><b>Пешка до края доски</b> превращается в ферзя — и у тебя, и у чёрных, не пропусти их пешку!</p>
+        <p><b>Пешки ходят как в шахматах.</b> Со своей стартовой горизонтали (2-й для белых, 7-й для чёрных) пешка может шагнуть на две клетки вперёд, если путь свободен. На своей последней горизонтали пешка сразу превращается в ферзя.</p>
         <p><b>Подсказки на доске.</b> Зелёные точки — куда можно пойти, красное кольцо — кого можно съесть, жёлтая подсветка — последний ход.</p>
       </div>
       <button id="helpClose">Понятно, играем!</button>
@@ -342,7 +359,18 @@ function pieceMoves(p) {
   if (p.type === "p") {
     // пешка: только вперёд, бьёт по диагонали
     const dr = p.color === "w" ? -1 : 1;
-    if (inBoard(p.r + dr, p.c) && !at(p.r + dr, p.c)) moves.push([p.r + dr, p.c]);
+    const one = p.r + dr;
+    if (inBoard(one, p.c) && !at(one, p.c)) {
+      moves.push([one, p.c]);
+      // двойной ход со стартовой горизонтали, как в обычных шахматах:
+      // белая — со 2-й (r === 6), чёрная — с 7-й (r === 1),
+      // через свободную промежуточную клетку
+      const startRow = p.color === "w" ? 6 : 1;
+      const two = p.r + 2 * dr;
+      if (p.r === startRow && inBoard(two, p.c) && !at(two, p.c)) {
+        moves.push([two, p.c]);
+      }
+    }
     for (const dc of [-1, 1]) {
       const r = p.r + dr, c = p.c + dc;
       if (!inBoard(r, c)) continue;
@@ -427,15 +455,18 @@ function newGame() {
     taken.push(cell);
     pieces.push({ r: cell.r, c: cell.c, color: "b", type: POOL[Math.floor(Math.random() * POOL.length)], justSpawned: false });
   }
-  // стартовые пешки не должны стоять на своей последней горизонтали:
-  // белой — на 8-й (r === 0), чёрной — на 1-й (r === 7)
+  // стартовая пешка не стоит позади своей стартовой позиции:
+  // белой нельзя на 1-ю (r === 7), чёрной — на 8-ю (r === 0)
   for (const p of pieces) {
-    const bad = p.type === "p" && ((p.color === "w" && p.r === 0) || (p.color === "b" && p.r === 7));
+    const bad = p.type === "p" && ((p.color === "w" && p.r === 7) || (p.color === "b" && p.r === 0));
     if (bad) {
       do { p.type = POOL[Math.floor(Math.random() * POOL.length)]; }
       while (p.type === "p");
     }
   }
+  // пешка, оказавшаяся при расстановке на своей последней горизонтали,
+  // сразу становится ферзём
+  for (const p of pieces) maybePromote(p);
   // последняя чёрная — обязательно атакует белую
   let placed = false;
   for (let attempt = 0; attempt < 300 && !placed; attempt++) {
@@ -576,16 +607,20 @@ function doPlayerCapture(r, c) {
 
 function spawnPiece(color) {
   const type = POOL[Math.floor(Math.random() * POOL.length)];
-  // пешке нельзя появляться на своей последней горизонтали:
-  // белой — на 8-й (r === 0), чёрной — на 1-й (r === 7)
-  const forbid = type === "p" ? (color === "w" ? 0 : 7) : -1;
+  // пешка не появляется позади своей стартовой позиции:
+  // белой нельзя на 1-ю горизонталь (r === 7), чёрной — на 8-ю (r === 0)
+  const forbid = type === "p" ? (color === "w" ? 7 : 0) : -1;
   const empty = [];
   for (let r = 0; r < 8; r++)
     for (let c = 0; c < 8; c++)
       if (!at(r, c) && r !== forbid) empty.push([r, c]);
   if (!empty.length) return;
   const [r, c] = empty[Math.floor(Math.random() * empty.length)];
-  pieces.push({ r, c, color, type, justSpawned: true });
+  const piece = { r, c, color, type, justSpawned: true };
+  // пешка, заспавнившаяся на своей последней горизонтали (8-я у белых,
+  // 1-я у чёрных), сразу превращается в ферзя — идти ей уже некуда
+  maybePromote(piece);
+  pieces.push(piece);
 }
 
 // ------------------ ИИ ------------------
@@ -775,6 +810,15 @@ helpOverlay.addEventListener("click", (e) => {
 
 // правила показываем сразу при открытии игры
 showHelp();
+
+// ------------------ Связь с автором ------------------
+// адрес — реальный username, текст на кнопке — бренд tot_samyj_kloun
+const AUTHOR_LINK = "https://t.me/ibo_kto_imeet_tomy_dano_budet";
+
+document.getElementById("contactBtn").addEventListener("click", () => {
+  if (tg && tg.openTelegramLink) tg.openTelegramLink(AUTHOR_LINK);
+  else window.open(AUTHOR_LINK, "_blank");
+});
 
 // ------------------ Кнопки ------------------
 document.getElementById("startBtn").addEventListener("click", newGame);
