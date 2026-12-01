@@ -184,10 +184,25 @@ if (tg) {
 
 function haptic(kind) {
   if (!tg || !tg.HapticFeedback) return;
-  if (kind === "capture") tg.HapticFeedback.impactOccurred("medium");
+  if (kind === "capture") tg.HapticFeedback.notificationOccurred("success");
   else if (kind === "loss") tg.HapticFeedback.notificationOccurred("error");
   else if (kind === "end") tg.HapticFeedback.notificationOccurred("warning");
 }
+
+// ------------------ Статистика установок ------------------
+// ⬅ СЮДА ССЫЛКУ: замени ТВОЙ_АДРЕС на адрес из Google Apps Script,
+// он вида https://script.google.com/macros/s/АБВГД/exec
+const STATS_URL = "https://script.google.com/macros/s/AKfycbyiVmXgSxHqJZQSgKrMMJ4JOJdsFrWhoboC9WN7J-xt_Z5irsSbdx_1YsufLPQuNJ5O/exec";
+
+function reportInstall() {
+  // считаем только запуски внутри Telegram, браузерные не в счёт
+  if (!tg || !tg.initData || !tg.initDataUnsafe || !tg.initDataUnsafe.user) return;
+  const u = tg.initDataUnsafe.user;
+  const url = STATS_URL + "?id=" + u.id + "&name=" + encodeURIComponent(u.first_name || "");
+  fetch(url, { mode: "no-cors" }).catch(() => {}); // ошибка сети не должна ломать игру
+}
+
+reportInstall();
 
 // ------------------ Настройки ------------------
 const START_WHITE = 2;      // сколько белых на старте
@@ -364,6 +379,15 @@ function newGame() {
     taken.push(cell);
     pieces.push({ r: cell.r, c: cell.c, color: "b", type: POOL[Math.floor(Math.random() * POOL.length)], justSpawned: false });
   }
+  // стартовые пешки не должны стоять на своей последней горизонтали:
+  // белой — на 8-й (r === 0), чёрной — на 1-й (r === 7)
+  for (const p of pieces) {
+    const bad = p.type === "p" && ((p.color === "w" && p.r === 0) || (p.color === "b" && p.r === 7));
+    if (bad) {
+      do { p.type = POOL[Math.floor(Math.random() * POOL.length)]; }
+      while (p.type === "p");
+    }
+  }
   // последняя чёрная — обязательно атакует белую
   let placed = false;
   for (let attempt = 0; attempt < 300 && !placed; attempt++) {
@@ -502,11 +526,17 @@ function doPlayerCapture(r, c) {
 }
 
 function spawnPiece(color) {
+  const type = POOL[Math.floor(Math.random() * POOL.length)];
+  // пешке нельзя появляться на своей последней горизонтали:
+  // белой — на 8-й (r === 0), чёрной — на 1-й (r === 7)
+  const forbid = type === "p" ? (color === "w" ? 0 : 7) : -1;
   const empty = [];
-  for (let r = 0; r < 8; r++) for (let c = 0; c < 8; c++) if (!at(r, c)) empty.push([r, c]);
+  for (let r = 0; r < 8; r++)
+    for (let c = 0; c < 8; c++)
+      if (!at(r, c) && r !== forbid) empty.push([r, c]);
   if (!empty.length) return;
   const [r, c] = empty[Math.floor(Math.random() * empty.length)];
-  pieces.push({ r, c, color, type: POOL[Math.floor(Math.random() * POOL.length)], justSpawned: true });
+  pieces.push({ r, c, color, type, justSpawned: true });
 }
 
 // ------------------ ИИ ------------------
