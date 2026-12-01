@@ -140,11 +140,41 @@
   #overlay .card h2 { margin-bottom: 10px; }
   #overlay .card p { margin-bottom: 8px; font-size: 15px; }
   #overlay .card .score-line { font-size: 22px; font-weight: 700; color: var(--accent); margin-bottom: 14px; }
+
+  /* карточка «Как играть» */
+  #help {
+    position: fixed;
+    inset: 0;
+    background: rgba(0,0,0,0.75);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    z-index: 60;
+  }
+  #help .card {
+    background: #312e2b;
+    padding: 24px 28px;
+    border-radius: 14px;
+    max-width: 360px;
+    width: 92%;
+    text-align: center;
+  }
+  #help h2 { margin-bottom: 12px; }
+  #help .help-body {
+    text-align: left;
+    font-size: 14px;
+    line-height: 1.45;
+    max-height: 46vh;
+    overflow-y: auto;
+    margin-bottom: 16px;
+  }
+  #help .help-body p { margin-bottom: 8px; }
+  #help button { width: 100%; }
 </style>
 </head>
 <body>
   <h1>♞ Не зевай!</h1>
-  <div class="subtitle">Съел чёрного — очки по его цене. Потерял белого — минус его цена. Пешка до края доски — новый ферзь. Время вышло — конец партии.</div>
+  <div class="subtitle">Съел чёрного — очки по его цене. Потерял белого — минус его цена. Пешка до края доски — новый ферзь. Время вышло — конец игры.</div>
 
   <div id="hud">
     <span>Очки: <span class="value" id="score">0</span></span>
@@ -157,17 +187,33 @@
   <div id="status"></div>
   <div id="panel">
     <button id="startBtn">▶ Старт</button>
+    <button id="helpBtn" class="secondary" title="Как играть">?</button>
     <button id="resetBtn" class="secondary">↺ Сброс</button>
   </div>
   <div id="best"></div>
 
   <div id="overlay">
     <div class="card">
-      <h2>Партия окончена</h2>
+      <h2>Игра окончена</h2>
       <p id="finalReason" style="font-weight:600"></p>
       <div class="score-line" id="finalScore"></div>
       <p id="bestLine"></p>
       <button id="againBtn">Ещё раз!</button>
+    </div>
+  </div>
+
+  <div id="help">
+    <div class="card">
+      <h2>Как играть</h2>
+      <div class="help-body">
+        <p><b>Цель.</b> За 90 секунд набрать как можно больше очков.</p>
+        <p><b>Очки.</b> Съел чёрного — плюс его цена: пешка 1, конь и слон 3, ладья 5, ферзь 9. Чёрные съели твоего — минус столько же.</p>
+        <p><b>Фигуры не кончаются.</b> Вместо каждой съеденной сразу появляется новая — и у тебя, и у чёрных.</p>
+        <p><b>Новичок замирает.</b> Свежая фигура один ход стоит на месте и не нападает — используй эту паузу.</p>
+        <p><b>Пешка до края доски</b> превращается в ферзя — и у тебя, и у чёрных, не пропусти их пешку!</p>
+        <p><b>Подсказки на доске.</b> Зелёные точки — куда можно пойти, красное кольцо — кого можно съесть, жёлтая подсветка — последний ход.</p>
+      </div>
+      <button id="helpClose">Понятно, играем!</button>
     </div>
   </div>
 
@@ -192,7 +238,7 @@ function haptic(kind) {
 // ------------------ Статистика установок ------------------
 // ⬅ СЮДА ССЫЛКУ: замени ТВОЙ_АДРЕС на адрес из Google Apps Script,
 // он вида https://script.google.com/macros/s/АБВГД/exec
-const STATS_URL = "https://script.google.com/macros/s/AKfycbyiVmXgSxHqJZQSgKrMMJ4JOJdsFrWhoboC9WN7J-xt_Z5irsSbdx_1YsufLPQuNJ5O/exec";
+const STATS_URL = "https://script.google.com/macros/s/ТВОЙ_АДРЕС/exec";
 
 function reportInstall() {
   // считаем только запуски внутри Telegram, браузерные не в счёт
@@ -209,7 +255,7 @@ const START_WHITE = 2;      // сколько белых на старте
 const START_BLACK = 4;      // сколько чёрных на старте
 const AI_DELAY = 450;       // пауза хода ИИ, мс
 const AI_AGGRO = 0.7;       // вероятность агрессивного хода ИИ
-const TIME_LIMIT = 90;      // длительность партии, секунд
+const TIME_LIMIT = 90;      // длительность игры, секунд
 
 // Стандартная шахматная ценность фигур
 const PIECE_POINTS = { q: 9, r: 5, b: 3, n: 3, p: 1 };
@@ -269,6 +315,7 @@ const statusEl = document.getElementById("status");
 const scoreEl = document.getElementById("score");
 const bestEl = document.getElementById("best");
 const overlay = document.getElementById("overlay");
+const helpOverlay = document.getElementById("help");
 
 let pieces = [];        // {r, c, color, type, justSpawned}
 let selected = null;    // {r, c}
@@ -281,6 +328,7 @@ let busy = false;       // блокировка кликов на время х�
 let best = Number(localStorage.getItem("trainer_best") || 0);
 let timeLeft = TIME_LIMIT;
 let timerId = null;
+let helpPaused = false; // таймер стоит, пока открыта карточка правил
 
 const inBoard = (r, c) => r >= 0 && r < 8 && c >= 0 && c < 8;
 const at = (r, c) => pieces.find(p => p.r === r && p.c === c);
@@ -461,7 +509,8 @@ function updateHud() {
 
 // ------------------ Клики ------------------
 function onSquareClick(e) {
-  if (!running || busy) return;
+  // во время открытой карточки правил доска не реагирует
+  if (!running || busy || helpOverlay.style.display === "flex") return;
   const r = +e.currentTarget.dataset.r;
   const c = +e.currentTarget.dataset.c;
   const p = at(r, c);
@@ -650,7 +699,7 @@ function aiCapture(pick) {
   render();
 }
 
-// ------------------ Таймер и конец партии ------------------
+// ------------------ Таймер и конец игры ------------------
 function startTimer() {
   timeLeft = TIME_LIMIT;
   updateTimerHud();
@@ -695,6 +744,38 @@ function saveBest() {
   localStorage.setItem("trainer_best", String(Math.max(best, score)));
 }
 
+// ------------------ Карточка «Как играть» ------------------
+function showHelp() {
+  if (running && timerId) {
+    stopTimer();          // ставим отсчёт на паузу, пока читают правила
+    helpPaused = true;
+  }
+  helpOverlay.style.display = "flex";
+}
+
+function hideHelp() {
+  helpOverlay.style.display = "none";
+  if (helpPaused) {
+    helpPaused = false;
+    // продолжаем отсчёт с оставшегося времени
+    clearInterval(timerId);
+    timerId = setInterval(() => {
+      timeLeft--;
+      updateTimerHud();
+      if (timeLeft <= 0) { clearInterval(timerId); endGame(); }
+    }, 1000);
+  }
+}
+
+document.getElementById("helpBtn").addEventListener("click", showHelp);
+document.getElementById("helpClose").addEventListener("click", hideHelp);
+helpOverlay.addEventListener("click", (e) => {
+  if (e.target === helpOverlay) hideHelp();   // клик по тёмному фону тоже закрывает
+});
+
+// правила показываем сразу при открытии игры
+showHelp();
+
 // ------------------ Кнопки ------------------
 document.getElementById("startBtn").addEventListener("click", newGame);
 document.getElementById("resetBtn").addEventListener("click", () => {
@@ -703,7 +784,7 @@ document.getElementById("resetBtn").addEventListener("click", () => {
   stopTimer();
   timeLeft = TIME_LIMIT;
   updateTimerHud();
-  statusEl.textContent = "Нажми «Старт», чтобы начать партию.";
+  statusEl.textContent = "Нажми «Старт», чтобы начать игру.";
   updateHud(); render();
 });
 document.getElementById("againBtn").addEventListener("click", newGame);
@@ -711,7 +792,7 @@ document.getElementById("againBtn").addEventListener("click", newGame);
 // стартовый рендер пустой доски
 render();
 updateHud();
-statusEl.textContent = "Нажми «Старт», чтобы начать партию.";
+statusEl.textContent = "Нажми «Старт», чтобы начать игру.";
 </script>
 </body>
 </html>
