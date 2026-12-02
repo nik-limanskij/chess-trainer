@@ -7,7 +7,8 @@ import { reportInstall, reportScore, pinLeader, fetchLeaderboard, fetchMyRank } 
 import {
   getNick, setNick, getThemeId, setThemeId, getTimeModeId, setTimeModeId,
   getDifficultyId, setDifficultyId, getTrainingId, setTrainingId,
-  getHistory, getStreak, getUnlocked, getDaily, getStats, todayISO
+  getHistory, getStreak, getUnlocked, getDaily, getStats, todayISO,
+  getSoundOn, setSoundOn, getHapticOn, setHapticOn, getSoftThreatsOn, setSoftThreatsOn
 } from "./progress.js";
 
 const tg = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : null;
@@ -74,19 +75,23 @@ const ui = {
   setHintState(left) {
     const btn = document.getElementById("hintBtn");
     if (!btn) return;
-    btn.textContent = left > 0 ? `💡 Угроза (${left})` : "💡 0";
+    btn.textContent = left > 0 ? "💡" : "💡";
+    btn.style.opacity = left > 0 ? "1" : "0.45";
+    btn.title = left > 0 ? `Подсказка (${left})` : "Подсказка использована";
   },
   setPauseState(on) {
     const btn = document.getElementById("pauseBtn");
     if (!btn) return;
-    btn.textContent = on ? "▶ Далее" : "⏸ Пауза";
+    btn.textContent = on ? "▶" : "⏸";
     btn.classList.toggle("active-pause", !!on);
+    btn.title = on ? "Продолжить" : "Пауза";
   },
   setReshuffleState(left) {
     const btn = document.getElementById("reshuffleBtn");
     if (!btn) return;
-    btn.textContent = left > 0 ? `🔀 Сброс (${left})` : "🔀 —";
+    btn.textContent = "🔀";
     btn.disabled = left <= 0;
+    btn.title = left > 0 ? "Сброс доски (1)" : "Сброс уже использован";
   },
   showEnd(data) {
     document.getElementById("finalReason").textContent = data.reason;
@@ -105,6 +110,8 @@ const ui = {
     } else {
       ach.style.display = "none";
     }
+    const replayBtn = document.getElementById("replayBtn");
+    replayBtn.style.display = data.canReplay ? "block" : "none";
     overlay.style.display = "flex";
   },
   reportScore(opts) { reportScore(tg, opts); }
@@ -140,6 +147,10 @@ document.getElementById("resetBtn").addEventListener("click", () => {
 document.getElementById("hintBtn").addEventListener("click", () => game.toggleThreatHint());
 document.getElementById("pauseBtn").addEventListener("click", () => game.togglePause());
 document.getElementById("reshuffleBtn").addEventListener("click", () => game.reshuffleBoard());
+document.getElementById("moreBtn").addEventListener("click", () => {
+  document.getElementById("moreBar").classList.toggle("open");
+});
+document.getElementById("replayBtn").addEventListener("click", () => game.playReplay());
 
 document.getElementById("helpBtn").addEventListener("click", () => openModal(helpOverlay));
 document.getElementById("helpClose").addEventListener("click", () => closeModal(helpOverlay));
@@ -225,6 +236,9 @@ function syncSettingsForm() {
   document.getElementById("difficulty").value = getDifficultyId();
   document.getElementById("training").value = getTrainingId();
   document.getElementById("theme").value = getThemeId();
+  document.getElementById("soundToggle").checked = getSoundOn();
+  document.getElementById("hapticToggle").checked = getHapticOn();
+  document.getElementById("softThreatToggle").checked = getSoftThreatsOn();
 }
 
 function saveSettingsForm() {
@@ -235,6 +249,9 @@ function saveSettingsForm() {
   const theme = document.getElementById("theme").value;
   setThemeId(theme);
   applyTheme(theme);
+  setSoundOn(document.getElementById("soundToggle").checked);
+  setHapticOn(document.getElementById("hapticToggle").checked);
+  setSoftThreatsOn(document.getElementById("softThreatToggle").checked);
   return nickRes.ok ? null : nickRes.msg;
 }
 

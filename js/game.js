@@ -4,7 +4,8 @@ import { pieceSVG } from "./pieces.js";
 import * as audio from "./audio.js";
 import {
   getBest, setBest, pushHistory, touchStreak, getStats, saveStats,
-  evaluateAchievements, setDailyBest, todayISO, getStreak
+  evaluateAchievements, setDailyBest, todayISO, getStreak,
+  getHapticOn, getSoftThreatsOn
 } from "./progress.js";
 import { startGameSession } from "./stats.js";
 
@@ -47,14 +48,30 @@ export function createGame(ui, getSettings, tg) {
   let hintsLeft = 1;
   let boardResetsLeft = 1;
   let moveLog = [];
+  let replayFrames = [];
   let lastTickSec = null;
   let animCapture = false;
+  let animSlide = false;
+  let replayTimer = null;
 
   function haptic(kind) {
-    if (!tg || !tg.HapticFeedback) return;
+    if (!getHapticOn() || !tg || !tg.HapticFeedback) return;
     if (kind === "capture") tg.HapticFeedback.notificationOccurred("success");
     else if (kind === "loss") tg.HapticFeedback.notificationOccurred("error");
     else if (kind === "end") tg.HapticFeedback.notificationOccurred("warning");
+  }
+
+  function pushFrame(note) {
+    replayFrames.push({
+      note: note || "",
+      score,
+      pieces: pieces.map(p => ({ r: p.r, c: p.c, color: p.color, type: p.type, justSpawned: !!p.justSpawned })),
+      lastMove: lastMove
+        ? { from: { ...lastMove.from }, to: { ...lastMove.to } }
+        : null,
+      animCapture: !!animCapture
+    });
+    if (replayFrames.length > 48) replayFrames.shift();
   }
 
   function maybePromote(p) {
@@ -85,8 +102,10 @@ export function createGame(ui, getSettings, tg) {
     });
   }
 
-  function render() {
-    const threats = showThreats && running ? threatMap() : { threatened: new Set(), attackers: new Set() };
+  function render(opts) {
+    const interactive = !(opts && opts.replay);
+    const map = running || (opts && opts.replay) ? threatMap() : { threatened: new Set(), attackers: new Set() };
+    const softOn = getSoftThreatsOn() && running && !showThreats;
     const boardEl = ui.boardEl;
     boardEl.innerHTML = "";
     for (let r = 0; r < 8; r++) {
@@ -101,22 +120,30 @@ export function createGame(ui, getSettings, tg) {
           if (lastMove.to.r === r && lastMove.to.c === c) {
             sq.classList.add("lastto");
             if (animCapture) sq.classList.add("anim-cap");
+            else if (animSlide) {
+              sq.classList.add("anim-slide");
+              const dy = (lastMove.from.r - lastMove.to.r) * 100;
+              const dx = (lastMove.from.c - lastMove.to.c) * 100;
+              sq.style.setProperty("--dx", dx + "%");
+              sq.style.setProperty("--dy", dy + "%");
+            }
           }
         }
-        if (selected && selected.r === r && selected.c === c) sq.classList.add("sel");
-        if (selected) {
+        if (interactive && selected && selected.r === r && selected.c === c) sq.classList.add("sel");
+        if (interactive && selected) {
           if (!training.capturesOnly && legal.moves.some(m => m[0] === r && m[1] === c)) sq.classList.add("move");
           if (legal.caps.some(m => m[0] === r && m[1] === c)) sq.classList.add("cap");
         }
-        if (threats.threatened.has(key)) sq.classList.add("threat");
-        if (threats.attackers.has(key)) sq.classList.add("attacker");
+        if (showThreats && map.threatened.has(key)) sq.classList.add("threat");
+        else if (softOn && map.threatened.has(key)) sq.classList.add("soft-threat");
+        if (showThreats && map.attackers.has(key)) sq.classList.add("attacker");
 
         const p = at(r, c);
         if (p) {
           sq.innerHTML = pieceSVG(p.color, p.type);
           sq.title = (p.color === "w" ? "Белый " : "Чёрный ") + PIECE_NAMES[p.type];
         }
-        sq.addEventListener("click", onSquareClick);
+        if (interactive) sq.addEventListener("click", onSquareClick);
         boardEl.appendChild(sq);
       }
     }
@@ -181,6 +208,7 @@ export function createGame(ui, getSettings, tg) {
         }
         lastMove = { from, to: { r, c } };
         animCapture = false;
+        animSlide = true;
         piece.r = r; piece.c = c;
         moveLog.push({ t: Date.now(), kind: "move", from, to: { r, c }, type: piece.type });
         selected = null;
@@ -191,6 +219,8 @@ export function createGame(ui, getSettings, tg) {
           : "Ход чёрных…");
         render();
         updateHud();
+        pushFrame("ход");
+        setTimeout(() => { animSlide = false; }, 240);
         setTimeout(aiMove, cfg.aiDelay);
         return;
       }
@@ -260,6 +290,7 @@ export function createGame(ui, getSettings, tg) {
 
     lastMove = { from, to: { r, c } };
     animCapture = true;
+    animSlide = false;
     moveLog.push({ t: Date.now(), kind: "capture", from, to: { r, c }, pts, type: victim.type });
     selected = null;
     legal = { moves: [], caps: [] };
@@ -272,6 +303,7 @@ export function createGame(ui, getSettings, tg) {
     turn = "b";
     updateHud();
     render();
+    pushFrame("+" + pts);
     setTimeout(() => { animCapture = false; }, 350);
     if (running) setTimeout(aiMove, cfg.aiDelay);
   }
@@ -361,6 +393,8 @@ export function createGame(ui, getSettings, tg) {
 
     const mover = at(choice.p.r, choice.p.c);
     lastMove = { from: { r: mover.r, c: mover.c }, to: { r: choice.r, c: choice.c } };
+    animCapture = false;
+    animSlide = true;
     mover.r = choice.r; mover.c = choice.c;
     mover.justSpawned = false;
     const promoted = maybePromote(mover);
@@ -371,6 +405,8 @@ export function createGame(ui, getSettings, tg) {
       : "Твой ход.");
     render();
     updateHud();
+    pushFrame("ход чёрных");
+    setTimeout(() => { animSlide = false; }, 240);
   }
 
   function aiCapture(pick) {
@@ -393,6 +429,7 @@ export function createGame(ui, getSettings, tg) {
 
     lastMove = { from, to: { r: toR, c: toC } };
     animCapture = true;
+    animSlide = false;
     moveLog.push({ t: Date.now(), kind: "loss", from, to: { r: toR, c: toC }, pts, type: victim.type });
     const promoted = maybePromote(pick.p);
     setBusy(false);
@@ -404,6 +441,7 @@ export function createGame(ui, getSettings, tg) {
     );
     updateHud();
     render();
+    pushFrame("−" + pts);
     setTimeout(() => { animCapture = false; }, 350);
   }
 
@@ -506,6 +544,7 @@ export function createGame(ui, getSettings, tg) {
     turn = "w";
     setBusy(false);
     moveLog.push({ t: Date.now(), kind: "reshuffle" });
+    pushFrame("сброс доски");
     if (ui.setReshuffleState) ui.setReshuffleState(boardResetsLeft);
     ui.setStatus(
       "🔀 Доска сброшена (1 раз за партию). Очки и таймер на месте. Кто-то снова целится!"
@@ -526,6 +565,9 @@ export function createGame(ui, getSettings, tg) {
     hintsLeft = 1;
     boardResetsLeft = 1;
     moveLog = [];
+    replayFrames = [];
+    clearInterval(replayTimer);
+    replayTimer = null;
     userPaused = false;
     pendingClick = null;
     if (ui.setHintState) ui.setHintState(hintsLeft);
@@ -561,6 +603,7 @@ export function createGame(ui, getSettings, tg) {
     selected = null;
     lastMove = null;
     animCapture = false;
+    animSlide = false;
     running = true;
     setBusy(false);
     turn = "w";
@@ -573,6 +616,7 @@ export function createGame(ui, getSettings, tg) {
     ui.setStatus(intro);
     updateHud();
     render();
+    pushFrame("старт");
     flashThreatsBriefly();
     startTimer();
   }
@@ -691,6 +735,7 @@ export function createGame(ui, getSettings, tg) {
       lost: lostPts
     });
 
+    pushFrame("финиш");
     ui.showEnd({
       reason: reason || "Игра окончена",
       score,
@@ -702,9 +747,59 @@ export function createGame(ui, getSettings, tg) {
       losses: lossesCount,
       streak: streak.count,
       daily: dailyMode,
-      newAchievements: newly
+      newAchievements: newly,
+      canReplay: replayFrames.length > 1
     });
     updateHud();
+  }
+
+  function playReplay() {
+    if (!replayFrames.length) return false;
+    clearInterval(replayTimer);
+    const frames = replayFrames.slice();
+    let i = 0;
+    ui.hideOverlay();
+    running = false;
+    stopTimer();
+    ui.setStatus("▶ Replay партии…");
+    const step = () => {
+      const f = frames[i];
+      pieces = f.pieces.map(p => ({ ...p }));
+      score = f.score;
+      lastMove = f.lastMove;
+      animCapture = !!f.animCapture;
+      animSlide = !f.animCapture && !!f.lastMove;
+      selected = null;
+      legal = { moves: [], caps: [] };
+      updateHud();
+      render({ replay: true });
+      ui.setStatus("▶ Replay: " + (f.note || (i + 1) + "/" + frames.length));
+      i++;
+      if (i >= frames.length) {
+        clearInterval(replayTimer);
+        replayTimer = null;
+        animCapture = false;
+        animSlide = false;
+        ui.setStatus("Replay закончен.");
+        setTimeout(() => ui.showEnd({
+          reason: "Replay закончен",
+          score: frames[frames.length - 1].score,
+          best,
+          isRecord: false,
+          gained: gainedPts,
+          lost: lostPts,
+          captures: capturesCount,
+          losses: lossesCount,
+          streak: getStreak().count,
+          daily: dailyMode,
+          newAchievements: [],
+          canReplay: true
+        }), 400);
+      }
+    };
+    step();
+    replayTimer = setInterval(step, 450);
+    return true;
   }
 
   function resetBoard() {
@@ -773,6 +868,7 @@ export function createGame(ui, getSettings, tg) {
     pauseForModal,
     resumeIfPaused,
     endGame,
+    playReplay,
     getShareText,
     markShared,
     getBest: () => best,

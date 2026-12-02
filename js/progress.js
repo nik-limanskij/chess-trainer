@@ -63,6 +63,19 @@ export function saveSessionLog(log) {
   writeJSON(STORAGE_KEYS.sessionLog, log);
 }
 
+function flag(key, def = true) {
+  const v = localStorage.getItem(key);
+  if (v === null) return def;
+  return v === "1" || v === "true";
+}
+
+export function getSoundOn() { return flag(STORAGE_KEYS.sound, true); }
+export function setSoundOn(on) { localStorage.setItem(STORAGE_KEYS.sound, on ? "1" : "0"); }
+export function getHapticOn() { return flag(STORAGE_KEYS.haptic, true); }
+export function setHapticOn(on) { localStorage.setItem(STORAGE_KEYS.haptic, on ? "1" : "0"); }
+export function getSoftThreatsOn() { return flag(STORAGE_KEYS.softThreats, true); }
+export function setSoftThreatsOn(on) { localStorage.setItem(STORAGE_KEYS.softThreats, on ? "1" : "0"); }
+
 export function getThemeId() {
   return localStorage.getItem(STORAGE_KEYS.theme) || "classic";
 }
