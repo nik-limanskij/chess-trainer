@@ -1,4 +1,4 @@
-import { PIECE_POINTS, PIECE_NAMES, POOL, DIFFICULTIES, TIME_MODES } from "./config.js";
+import { PIECE_POINTS, PIECE_NAMES, POOL, DIFFICULTIES, TIME_MODES, TRAININGS } from "./config.js";
 import { createMoveEngine, mulberry32, dateSeed } from "./moves.js";
 import { pieceSVG } from "./pieces.js";
 import * as audio from "./audio.js";
@@ -9,7 +9,7 @@ import {
 
 /**
  * @param {object} ui — DOM-колбэки и элементы
- * @param {() => {timeModeId:string, difficultyId:string, daily:boolean, showThreats:boolean}} getSettings
+ * @param {() => {timeModeId:string, difficultyId:string, trainingId:string, daily:boolean}} getSettings
  * @param {object} tg
  */
 export function createGame(ui, getSettings, tg) {
@@ -29,6 +29,7 @@ export function createGame(ui, getSettings, tg) {
   let timeLeft = 90;
   let timerId = null;
   let helpPaused = false;
+  let userPaused = false;
   let gameStartedAt = 0;
   let capturesCount = 0;
   let scoreFromCaptures = 0;
@@ -39,9 +40,13 @@ export function createGame(ui, getSettings, tg) {
   let rand = Math.random;
   let cfg = DIFFICULTIES.normal;
   let timeMode = TIME_MODES["90"];
+  let training = TRAININGS.normal;
   let dailyMode = false;
   let showThreats = false;
+  let hintsLeft = 1;
+  let moveLog = [];
   let lastTickSec = null;
+  let animCapture = false;
 
   function haptic(kind) {
     if (!tg || !tg.HapticFeedback) return;
@@ -91,11 +96,14 @@ export function createGame(ui, getSettings, tg) {
         sq.dataset.c = c;
         if (lastMove) {
           if (lastMove.from.r === r && lastMove.from.c === c) sq.classList.add("lastfrom");
-          if (lastMove.to.r === r && lastMove.to.c === c) sq.classList.add("lastto");
+          if (lastMove.to.r === r && lastMove.to.c === c) {
+            sq.classList.add("lastto");
+            if (animCapture) sq.classList.add("anim-cap");
+          }
         }
         if (selected && selected.r === r && selected.c === c) sq.classList.add("sel");
         if (selected) {
-          if (legal.moves.some(m => m[0] === r && m[1] === c)) sq.classList.add("move");
+          if (!training.capturesOnly && legal.moves.some(m => m[0] === r && m[1] === c)) sq.classList.add("move");
           if (legal.caps.some(m => m[0] === r && m[1] === c)) sq.classList.add("cap");
         }
         if (threats.threatened.has(key)) sq.classList.add("threat");
@@ -122,10 +130,11 @@ export function createGame(ui, getSettings, tg) {
   }
 
   function onSquareClick(e) {
-    if (!running ||
+    if (!running || userPaused ||
         ui.helpOpen() ||
         ui.lbOpen() ||
-        ui.settingsOpen()) return;
+        ui.settingsOpen() ||
+        (ui.progressOpen && ui.progressOpen())) return;
     const r = +e.currentTarget.dataset.r;
     const c = +e.currentTarget.dataset.c;
     if (busy) {
@@ -142,11 +151,13 @@ export function createGame(ui, getSettings, tg) {
         doPlayerCapture(r, c);
         return;
       }
-      if (legal.moves.some(m => m[0] === r && m[1] === c)) {
+      if (!training.capturesOnly && legal.moves.some(m => m[0] === r && m[1] === c)) {
         const from = { r: selected.r, c: selected.c };
         const mover = at(from.r, from.c);
         lastMove = { from, to: { r, c } };
+        animCapture = false;
         mover.r = r; mover.c = c;
+        moveLog.push({ t: Date.now(), kind: "move", from, to: { r, c }, type: mover.type });
         selected = null;
         legal = { moves: [], caps: [] };
         turn = "b";
@@ -156,6 +167,10 @@ export function createGame(ui, getSettings, tg) {
         render();
         updateHud();
         setTimeout(aiMove, cfg.aiDelay);
+        return;
+      }
+      if (training.capturesOnly && legal.moves.some(m => m[0] === r && m[1] === c)) {
+        ui.setStatus("Режим «Только взятия»: ходи взятием.");
         return;
       }
     }
@@ -188,7 +203,9 @@ export function createGame(ui, getSettings, tg) {
     audio.soundCapture();
 
     lastMove = { from, to: { r, c } };
+    animCapture = true;
     capturer.r = r; capturer.c = c;
+    moveLog.push({ t: Date.now(), kind: "capture", from, to: { r, c }, pts, type: victim.type });
     selected = null;
     legal = { moves: [], caps: [] };
 
@@ -200,6 +217,7 @@ export function createGame(ui, getSettings, tg) {
     turn = "b";
     updateHud();
     render();
+    setTimeout(() => { animCapture = false; }, 350);
     if (running) setTimeout(aiMove, cfg.aiDelay);
   }
 
@@ -218,7 +236,7 @@ export function createGame(ui, getSettings, tg) {
   }
 
   function aiMove() {
-    if (!running) return;
+    if (!running || userPaused) return;
     setBusy(true);
 
     const collectCaptures = (pool) => {
@@ -249,6 +267,8 @@ export function createGame(ui, getSettings, tg) {
       captures = collectCaptures(movable);
     }
 
+    const aggro = training.defenseFocus ? Math.min(1, cfg.aiAggro + 0.2) : cfg.aiAggro;
+
     if (captures.length) {
       const maxValue = Math.max(...captures.map(x => PIECE_POINTS[x.victim.type]));
       const top = captures.filter(x => PIECE_POINTS[x.victim.type] === maxValue);
@@ -257,6 +277,7 @@ export function createGame(ui, getSettings, tg) {
       return;
     }
 
+    // режим защиты: ИИ всегда пытается напасть, если есть агрессивный ход
     const allMoves = collectMoves(movable);
     if (!allMoves.length) {
       setBusy(false);
@@ -277,7 +298,7 @@ export function createGame(ui, getSettings, tg) {
     });
 
     let choice;
-    if (aggressive.length && Math.random() < cfg.aiAggro) {
+    if (aggressive.length && (training.defenseFocus || Math.random() < aggro)) {
       choice = aggressive[Math.floor(Math.random() * aggressive.length)];
     } else {
       choice = allMoves[Math.floor(Math.random() * allMoves.length)];
@@ -311,8 +332,10 @@ export function createGame(ui, getSettings, tg) {
     audio.soundLoss();
 
     lastMove = { from, to: { r: victim.r, c: victim.c } };
+    animCapture = true;
     pick.p.r = victim.r; pick.p.c = victim.c;
     pick.p.justSpawned = false;
+    moveLog.push({ t: Date.now(), kind: "loss", from, to: { r: victim.r, c: victim.c }, pts, type: victim.type });
     const promoted = maybePromote(pick.p);
     setBusy(false);
     turn = "w";
@@ -323,6 +346,7 @@ export function createGame(ui, getSettings, tg) {
     );
     updateHud();
     render();
+    setTimeout(() => { animCapture = false; }, 350);
   }
 
   function stopTimer() {
@@ -356,18 +380,29 @@ export function createGame(ui, getSettings, tg) {
 
   function newGame() {
     const s = getSettings();
-    cfg = DIFFICULTIES[s.difficultyId] || DIFFICULTIES.normal;
+    cfg = Object.assign({}, DIFFICULTIES[s.difficultyId] || DIFFICULTIES.normal);
     timeMode = TIME_MODES[s.timeModeId] || TIME_MODES["90"];
+    training = TRAININGS[s.trainingId] || TRAININGS.normal;
     dailyMode = !!s.daily;
     showThreats = false;
+    hintsLeft = 1;
+    moveLog = [];
+    userPaused = false;
     pendingClick = null;
+    if (ui.setHintState) ui.setHintState(hintsLeft);
+    if (ui.setPauseState) ui.setPauseState(false);
 
     if (dailyMode) {
       rand = mulberry32(dateSeed(todayISO() + "|ne-zevay"));
-      cfg = DIFFICULTIES.normal;
+      cfg = Object.assign({}, DIFFICULTIES.normal);
       timeMode = TIME_MODES["90"];
+      training = TRAININGS.normal;
     } else {
       rand = Math.random;
+    }
+
+    if (training.defenseFocus) {
+      cfg.startBlack = Math.min(6, (cfg.startBlack || 4) + 1);
     }
 
     pieces = [];
@@ -424,15 +459,17 @@ export function createGame(ui, getSettings, tg) {
     gameStartedAt = Date.now();
     selected = null;
     lastMove = null;
+    animCapture = false;
     running = true;
     setBusy(false);
     turn = "w";
     ui.hideOverlay();
-    ui.setStatus(
-      dailyMode
-        ? "📅 Ежедневный челлендж! У всех одна стартовая позиция. Кто-то уже целится — найди угрозу!"
-        : "Кто-то из чёрных уже целится в твою фигуру. Найди угрозу!"
-    );
+    let intro = dailyMode
+      ? "📅 Ежедневный челлендж! У всех одна стартовая позиция. Кто-то уже целится — найди угрозу!"
+      : "Кто-то из чёрных уже целится в твою фигуру. Найди угрозу!";
+    if (training.capturesOnly) intro = "⚔️ Только взятия: тихие ходы запрещены. " + intro;
+    if (training.defenseFocus) intro = "🛡 Режим защиты: чёрные злее. " + intro;
+    ui.setStatus(intro);
     updateHud();
     render();
     flashThreatsBriefly();
@@ -444,30 +481,71 @@ export function createGame(ui, getSettings, tg) {
     render();
     audio.soundHint();
     setTimeout(() => {
-      if (!running) return;
+      if (!running || userPaused) return;
       showThreats = false;
       render();
-    }, 1200);
+    }, 900);
   }
 
+  /** Одна платная подсказка за партию (стартовая вспышка бесплатна). */
   function toggleThreatHint() {
-    if (!running) return;
-    showThreats = !showThreats;
-    if (showThreats) audio.soundHint();
+    if (!running || userPaused) return;
+    if (showThreats) {
+      showThreats = false;
+      render();
+      ui.setStatus("Подсветка скрыта.");
+      return;
+    }
+    if (hintsLeft <= 0) {
+      ui.setStatus("Подсказка уже использована в этой партии.");
+      return;
+    }
+    hintsLeft--;
+    showThreats = true;
+    audio.soundHint();
+    if (ui.setHintState) ui.setHintState(hintsLeft);
     render();
-    ui.setStatus(showThreats
-      ? "🔴 Под угрозой / 🟠 кто бьёт. Нажми «Угроза» ещё раз, чтобы скрыть."
-      : "Подсветка угроз скрыта.");
+    ui.setStatus("🔴 Под угрозой / 🟠 кто бьёт. Осталось подсказок: " + hintsLeft);
+  }
+
+  function togglePause() {
+    if (!running) return false;
+    if (!userPaused) {
+      userPaused = true;
+      stopTimer();
+      pendingClick = null;
+      if (ui.setPauseState) ui.setPauseState(true);
+      ui.setStatus("⏸ Пауза. Нажми «Пауза» ещё раз, чтобы продолжить.");
+      return true;
+    }
+    userPaused = false;
+    if (ui.setPauseState) ui.setPauseState(false);
+    ui.setStatus("▶ Продолжаем!");
+    if (timeMode.seconds != null) {
+      clearInterval(timerId);
+      timerId = setInterval(() => {
+        timeLeft--;
+        if (timeLeft <= 10 && timeLeft > 0 && timeLeft !== lastTickSec) {
+          lastTickSec = timeLeft;
+          audio.soundTick();
+        }
+        updateHud();
+        if (timeLeft <= 0) { clearInterval(timerId); endGame("⏰ Время вышло!"); }
+      }, 1000);
+    }
+    return false;
   }
 
   function endGame(reason) {
     if (!running) return;
     running = false;
+    userPaused = false;
     stopTimer();
     haptic("end");
     audio.soundEnd();
     best = Math.max(best, score);
     setBest(best);
+    if (ui.setPauseState) ui.setPauseState(false);
 
     const streak = touchStreak();
     pushHistory({
@@ -477,6 +555,7 @@ export function createGame(ui, getSettings, tg) {
       lost: lostPts,
       mode: timeMode.id,
       diff: cfg.id,
+      training: training.id,
       daily: dailyMode
     });
 
@@ -504,7 +583,10 @@ export function createGame(ui, getSettings, tg) {
       finalScore: score,
       scoreFromCaptures,
       score,
-      gameStartedAt
+      gameStartedAt,
+      moveLog: moveLog.slice(),
+      gained: gainedPts,
+      lost: lostPts
     });
 
     ui.showEnd({
@@ -541,7 +623,7 @@ export function createGame(ui, getSettings, tg) {
   }
 
   function pauseForModal() {
-    if (running && timerId) {
+    if (running && !userPaused && (timerId || timeMode.seconds == null)) {
       stopTimer();
       helpPaused = true;
     }
@@ -550,7 +632,7 @@ export function createGame(ui, getSettings, tg) {
   function resumeIfPaused() {
     if (!helpPaused) return;
     helpPaused = false;
-    if (!running || timeMode.seconds == null) return;
+    if (!running || userPaused || timeMode.seconds == null) return;
     clearInterval(timerId);
     timerId = setInterval(() => {
       timeLeft--;
@@ -584,12 +666,14 @@ export function createGame(ui, getSettings, tg) {
     newGame,
     resetBoard,
     toggleThreatHint,
+    togglePause,
     pauseForModal,
     resumeIfPaused,
     endGame,
     getShareText,
     markShared,
     getBest: () => best,
-    isRunning: () => running
+    isRunning: () => running,
+    isPaused: () => userPaused
   };
 }

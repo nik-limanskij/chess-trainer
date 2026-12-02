@@ -84,6 +84,27 @@ h1 { font-size: 20px; margin-bottom: 4px; }
   inset: 0;
   background: rgba(247, 198, 49, 0.35);
 }
+.sq.anim-cap .piece {
+  animation: pop-cap 0.32s ease-out;
+}
+@keyframes pop-cap {
+  0% { transform: scale(0.6); opacity: 0.4; }
+  60% { transform: scale(1.18); opacity: 1; }
+  100% { transform: scale(1); }
+}
+button.active-pause { background: #c9a227 !important; color: #1a1a1a; }
+.lb-tabs {
+  display: flex;
+  gap: 6px;
+  justify-content: center;
+  margin-bottom: 8px;
+  flex-wrap: wrap;
+}
+.lb-tabs button { padding: 6px 12px; font-size: 13px; width: auto; }
+.lb-tabs button.on { background: #81b64c; }
+.lb-hint { font-size: 12px; color: #9a9892; margin-bottom: 6px; }
+.lb-rank { font-size: 13px; color: var(--accent); margin-bottom: 8px; min-height: 1.2em; }
+.footer-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
 .sq.threat::before {
   content: "";
   position: absolute;
