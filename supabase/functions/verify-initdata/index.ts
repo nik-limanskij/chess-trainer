@@ -1,17 +1,10 @@
 /**
- * Шаблон Edge Function: проверка Telegram WebApp initData.
+ * Edge Function: проверка Telegram initData + submit_score (+ опционально журнал сессии).
  *
- * Деплой (владелец Supabase-проекта):
- *   supabase functions deploy verify-initdata --no-verify-jwt
- * Секрет:
- *   supabase secrets set TELEGRAM_BOT_TOKEN=...
+ * supabase functions deploy verify-initdata --no-verify-jwt
+ * supabase secrets set TELEGRAM_BOT_TOKEN=...
  *
- * Клиент потом шлёт:
- *   POST /functions/v1/verify-initdata
- *   { "initData": "<tg.initData>", "score": 42 }
- * и только после ok вызывает submit_score / пишет в БД сам через service role.
- *
- * Сейчас в проде мини-апп ещё бьёт напрямую в RPC — это следующий шаг после мержа.
+ * Клиент: EDGE_SCORE_URL в js/config.js
  */
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
@@ -32,26 +25,14 @@ async function verifyTelegramInitData(initData: string, botToken: string): Promi
   if (!hash) return false;
   delete params.hash;
 
-  const dataCheckString = Object.keys(params)
-    .sort()
-    .map((k) => `${k}=${params[k]}`)
-    .join("\n");
-
+  const dataCheckString = Object.keys(params).sort().map((k) => `${k}=${params[k]}`).join("\n");
   const enc = new TextEncoder();
   const secretKey = await crypto.subtle.importKey(
-    "raw",
-    enc.encode("WebAppData"),
-    { name: "HMAC", hash: "SHA-256" },
-    false,
-    ["sign"]
+    "raw", enc.encode("WebAppData"), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]
   );
   const secret = await crypto.subtle.sign("HMAC", secretKey, enc.encode(botToken));
   const key = await crypto.subtle.importKey(
-    "raw",
-    secret,
-    { name: "HMAC", hash: "SHA-256" },
-    false,
-    ["sign"]
+    "raw", secret, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]
   );
   const sig = await crypto.subtle.sign("HMAC", key, enc.encode(dataCheckString));
   const hex = [...new Uint8Array(sig)].map((b) => b.toString(16).padStart(2, "0")).join("");
@@ -59,6 +40,14 @@ async function verifyTelegramInitData(initData: string, botToken: string): Promi
 }
 
 Deno.serve(async (req) => {
+  if (req.method === "OPTIONS") {
+    return new Response(null, {
+      headers: {
+        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Allow-Headers": "authorization, apikey, content-type"
+      }
+    });
+  }
   if (req.method !== "POST") {
     return new Response("method not allowed", { status: 405 });
   }
@@ -68,7 +57,13 @@ Deno.serve(async (req) => {
     return Response.json({ ok: false, error: "no bot token" }, { status: 500 });
   }
 
-  let body: { initData?: string; score?: number; name?: string; photo?: string };
+  let body: {
+    initData?: string;
+    score?: number;
+    name?: string;
+    photo?: string;
+    session?: { playedSec?: number; moves?: unknown[]; gained?: number; lost?: number };
+  };
   try {
     body = await req.json();
   } catch {
@@ -93,8 +88,19 @@ Deno.serve(async (req) => {
 
   let score = Number(body.score) || 0;
   if (score < 0) score = 0;
-  if (score > 200) {
+  if (score > 150) {
     return Response.json({ ok: false, error: "score too high" }, { status: 400 });
+  }
+
+  // грубая сверка с журналом сессии (если прислали)
+  const session = body.session;
+  if (session && score > 0) {
+    if ((session.playedSec || 0) < 8) {
+      return Response.json({ ok: false, error: "too short" }, { status: 400 });
+    }
+    if (Array.isArray(session.moves) && session.moves.length === 0 && score > 0) {
+      return Response.json({ ok: false, error: "no moves" }, { status: 400 });
+    }
   }
 
   const supabase = createClient(
@@ -112,5 +118,7 @@ Deno.serve(async (req) => {
   if (error) {
     return Response.json({ ok: false, error: error.message }, { status: 500 });
   }
-  return Response.json({ ok: true });
+  return Response.json({ ok: true }, {
+    headers: { "Access-Control-Allow-Origin": "*" }
+  });
 });

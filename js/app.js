@@ -1,12 +1,13 @@
 import {
-  TIME_MODES, DIFFICULTIES, THEMES, ACHIEVEMENTS, AUTHOR_LINK, PINNED_TOP_TG_ID
+  TIME_MODES, DIFFICULTIES, THEMES, TRAININGS, LB_PERIODS, ACHIEVEMENTS,
+  AUTHOR_LINK, APP_URL, PINNED_TOP_TG_ID
 } from "./config.js";
 import { createGame } from "./game.js";
-import { reportInstall, reportScore, pinLeader, fetchLeaderboard } from "./stats.js";
+import { reportInstall, reportScore, pinLeader, fetchLeaderboard, fetchMyRank } from "./stats.js";
 import {
   getNick, setNick, getThemeId, setThemeId, getTimeModeId, setTimeModeId,
-  getDifficultyId, setDifficultyId, getHistory, getStreak, getUnlocked,
-  getDaily, getStats, todayISO
+  getDifficultyId, setDifficultyId, getTrainingId, setTrainingId,
+  getHistory, getStreak, getUnlocked, getDaily, getStats, todayISO
 } from "./progress.js";
 
 const tg = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : null;
@@ -16,6 +17,9 @@ if (tg) {
   tg.expand();
   if (tg.setHeaderColor) tg.setHeaderColor("#262421");
   if (tg.setBackgroundColor) tg.setBackgroundColor("#262421");
+  try {
+    if (tg.enableClosingConfirmation) tg.enableClosingConfirmation();
+  } catch (_) { /* old clients */ }
 }
 
 const boardEl = document.getElementById("board");
@@ -26,6 +30,9 @@ const lbOverlay = document.getElementById("lb");
 const settingsOverlay = document.getElementById("settings");
 const progressOverlay = document.getElementById("progress");
 const lbBody = document.getElementById("lbBody");
+const lbRank = document.getElementById("lbRank");
+
+let lbPeriod = "all";
 
 function applyTheme(id) {
   const t = THEMES[id] || THEMES.classic;
@@ -62,7 +69,19 @@ const ui = {
   helpOpen: () => helpOverlay.style.display === "flex",
   lbOpen: () => lbOverlay.style.display === "flex",
   settingsOpen: () => settingsOverlay.style.display === "flex",
+  progressOpen: () => progressOverlay.style.display === "flex",
   hideOverlay: () => { overlay.style.display = "none"; },
+  setHintState(left) {
+    const btn = document.getElementById("hintBtn");
+    if (!btn) return;
+    btn.textContent = left > 0 ? `💡 Угроза (${left})` : "💡 0";
+  },
+  setPauseState(on) {
+    const btn = document.getElementById("pauseBtn");
+    if (!btn) return;
+    btn.textContent = on ? "▶ Далее" : "⏸ Пауза";
+    btn.classList.toggle("active-pause", !!on);
+  },
   showEnd(data) {
     document.getElementById("finalReason").textContent = data.reason;
     document.getElementById("finalScore").textContent = `Очки: ${data.score}`;
@@ -89,8 +108,8 @@ function getSettings() {
   return {
     timeModeId: getTimeModeId(),
     difficultyId: getDifficultyId(),
-    daily: document.getElementById("dailyToggle").checked,
-    showThreats: false
+    trainingId: getTrainingId(),
+    daily: document.getElementById("dailyToggle").checked
   };
 }
 
@@ -109,11 +128,11 @@ function closeModal(el) {
 document.getElementById("startBtn").addEventListener("click", () => game.newGame());
 document.getElementById("againBtn").addEventListener("click", () => game.newGame());
 document.getElementById("resetBtn").addEventListener("click", () => {
-  // во время партии (в т.ч. режим ∞) — финиш с подсчётом; иначе очистка доски
   if (game.isRunning()) game.endGame("🏁 Партия остановлена");
   else game.resetBoard();
 });
 document.getElementById("hintBtn").addEventListener("click", () => game.toggleThreatHint());
+document.getElementById("pauseBtn").addEventListener("click", () => game.togglePause());
 
 document.getElementById("helpBtn").addEventListener("click", () => openModal(helpOverlay));
 document.getElementById("helpClose").addEventListener("click", () => closeModal(helpOverlay));
@@ -124,12 +143,14 @@ document.getElementById("settingsBtn").addEventListener("click", () => {
   openModal(settingsOverlay);
 });
 document.getElementById("settingsClose").addEventListener("click", () => {
-  saveSettingsForm();
+  const msg = saveSettingsForm();
+  if (msg) ui.setStatus(msg);
   closeModal(settingsOverlay);
 });
 settingsOverlay.addEventListener("click", e => {
   if (e.target === settingsOverlay) {
-    saveSettingsForm();
+    const msg = saveSettingsForm();
+    if (msg) ui.setStatus(msg);
     closeModal(settingsOverlay);
   }
 });
@@ -141,27 +162,51 @@ document.getElementById("progressBtn").addEventListener("click", () => {
 document.getElementById("progressClose").addEventListener("click", () => closeModal(progressOverlay));
 progressOverlay.addEventListener("click", e => { if (e.target === progressOverlay) closeModal(progressOverlay); });
 
-document.getElementById("lbBtn").addEventListener("click", showLeaderboard);
+document.getElementById("lbBtn").addEventListener("click", () => showLeaderboard(lbPeriod));
 document.getElementById("lbClose").addEventListener("click", () => closeModal(lbOverlay));
 lbOverlay.addEventListener("click", e => { if (e.target === lbOverlay) closeModal(lbOverlay); });
+
+document.querySelectorAll("[data-lb-period]").forEach(btn => {
+  btn.addEventListener("click", () => {
+    lbPeriod = btn.getAttribute("data-lb-period");
+    document.querySelectorAll("[data-lb-period]").forEach(b => b.classList.toggle("on", b === btn));
+    showLeaderboard(lbPeriod);
+  });
+});
 
 document.getElementById("contactBtn").addEventListener("click", () => {
   if (tg && tg.openTelegramLink) tg.openTelegramLink(AUTHOR_LINK);
   else window.open(AUTHOR_LINK, "_blank");
 });
 
+document.getElementById("addMenuBtn").addEventListener("click", () => {
+  try {
+    if (tg && tg.addToHomeScreen) tg.addToHomeScreen();
+    else if (tg && tg.showPopup) {
+      tg.showPopup({
+        title: "В меню Telegram",
+        message: "Открой мини-приложение из бота → ⋯ → «Добавить в меню» / Home Screen.",
+        buttons: [{ type: "close" }]
+      });
+    } else {
+      ui.setStatus("В Telegram: ⋯ → Добавить на главный экран / в меню.");
+    }
+  } catch (_) {
+    ui.setStatus("Добавь приложение через меню бота в Telegram.");
+  }
+});
+
 document.getElementById("shareBtn").addEventListener("click", async () => {
   const text = game.getShareText();
-  const url = "https://nik-limanskij.github.io/chess-trainer/";
   try {
     if (tg && tg.openTelegramLink) {
-      const share = `https://t.me/share/url?url=${encodeURIComponent(url)}&text=${encodeURIComponent(text)}`;
+      const share = `https://t.me/share/url?url=${encodeURIComponent(APP_URL)}&text=${encodeURIComponent(text)}`;
       tg.openTelegramLink(share);
     } else if (navigator.share) {
-      await navigator.share({ text, url });
+      await navigator.share({ text, url: APP_URL, title: "Не зевай!" });
     } else {
-      await navigator.clipboard.writeText(text + " " + url);
-      ui.setStatus("Результат скопирован в буфер.");
+      await navigator.clipboard.writeText(text + "\n" + APP_URL);
+      ui.setStatus("Результат скопирован.");
     }
     game.markShared();
   } catch (_) { /* cancel */ }
@@ -171,45 +216,72 @@ function syncSettingsForm() {
   document.getElementById("nickInput").value = getNick();
   document.getElementById("timeMode").value = getTimeModeId();
   document.getElementById("difficulty").value = getDifficultyId();
+  document.getElementById("training").value = getTrainingId();
   document.getElementById("theme").value = getThemeId();
 }
 
 function saveSettingsForm() {
-  setNick(document.getElementById("nickInput").value);
+  const nickRes = setNick(document.getElementById("nickInput").value);
   setTimeModeId(document.getElementById("timeMode").value);
   setDifficultyId(document.getElementById("difficulty").value);
+  setTrainingId(document.getElementById("training").value);
   const theme = document.getElementById("theme").value;
   setThemeId(theme);
   applyTheme(theme);
+  return nickRes.ok ? null : nickRes.msg;
 }
 
-function showLeaderboard() {
+async function showLeaderboard(period) {
+  const p = period || "all";
+  lbPeriod = p;
+  document.querySelectorAll("[data-lb-period]").forEach(b => {
+    b.classList.toggle("on", b.getAttribute("data-lb-period") === p);
+  });
+  const meta = LB_PERIODS[p] || LB_PERIODS.all;
+  document.getElementById("lbTitle").textContent = "🏆 Топ — " + meta.label;
+  document.getElementById("lbHint").textContent = meta.hint;
+
   openModal(lbOverlay);
   lbBody.innerHTML = '<div class="empty">Загружаю рейтинг…</div>';
-  fetchLeaderboard()
-    .then(rows => {
-      const top = pinLeader(rows, tg);
-      if (!top.length) {
-        lbBody.innerHTML = '<div class="empty">Пока никто не сыграл. Будь первым!</div>';
-        return;
-      }
-      let html = "<table>";
-      top.forEach((row, i) => {
-        const medal = ["🥇", "🥈", "🥉"][i] || (i + 1);
-        const me = tg && tg.initDataUnsafe && tg.initDataUnsafe.user
-          && Number(row.id) === Number(tg.initDataUnsafe.user.id);
-        const av = row.photo_url
-          ? `<img class="avatar" src="${row.photo_url}" alt="">`
-          : `<span class="avatar letter">${((row.name || "?")[0] || "?").toUpperCase()}</span>`;
-        html += `<tr class="${me || Number(row.id) === PINNED_TOP_TG_ID ? "me" : ""}"><td class="num">${medal}</td>` +
-          `<td>${av} ${row.name || "Игрок"}</td><td class="pts">${row.best_score}</td></tr>`;
-      });
-      html += "</table>";
-      lbBody.innerHTML = html;
-    })
-    .catch(() => {
-      lbBody.innerHTML = '<div class="empty">Не удалось загрузить рейтинг. Проверь интернет.</div>';
+  lbRank.textContent = "";
+
+  const raw = await fetchLeaderboard(p);
+  if (raw && raw.error === "need_sql") {
+    lbBody.innerHTML =
+      '<div class="empty">Топ дня/недели появится после применения SQL автором ' +
+      "(файл supabase/submit_score_guarded.sql). Общий топ пока через вкладку «Общий».</div>";
+    return;
+  }
+
+  const rows = Array.isArray(raw) ? raw : [];
+  const top = pinLeader(rows, tg);
+  if (!top.length) {
+    lbBody.innerHTML = '<div class="empty">Пока никто не сыграл. Будь первым!</div>';
+  } else {
+    let html = "<table>";
+    top.forEach((row, i) => {
+      const medal = ["🥇", "🥈", "🥉"][i] || (i + 1);
+      const me = tg && tg.initDataUnsafe && tg.initDataUnsafe.user
+        && Number(row.id) === Number(tg.initDataUnsafe.user.id);
+      const av = row.photo_url
+        ? `<img class="avatar" src="${row.photo_url}" alt="">`
+        : `<span class="avatar letter">${((row.name || "?")[0] || "?").toUpperCase()}</span>`;
+      html += `<tr class="${me || Number(row.id) === PINNED_TOP_TG_ID ? "me" : ""}"><td class="num">${medal}</td>` +
+        `<td>${av} ${row.name || "Игрок"}</td><td class="pts">${row.best_score}</td></tr>`;
     });
+    html += "</table>";
+    lbBody.innerHTML = html;
+  }
+
+  const rank = await fetchMyRank(tg, p);
+  if (rank && rank.pinned) {
+    lbRank.textContent = "Ты №1 (закреплено) · " + meta.label;
+  } else if (rank && rank.rank) {
+    lbRank.textContent = `Ты №${rank.rank}` + (rank.total ? ` из ${rank.total}` : "") +
+      (rank.best_score != null ? ` · лучший: ${rank.best_score}` : "");
+  } else if (tg && tg.initDataUnsafe && tg.initDataUnsafe.user) {
+    lbRank.textContent = "Пока нет места в этом топе — сыграй партию.";
+  }
 }
 
 function renderProgress() {
@@ -227,7 +299,7 @@ function renderProgress() {
     h += '<ul class="hist">';
     hist.slice(0, 12).forEach(e => {
       const d = (e.at || "").slice(0, 16).replace("T", " ");
-      h += `<li>${d}: <b>${e.score}</b> (+${e.gained}/−${e.lost}) ${e.daily ? "📅" : ""} ${e.diff || ""}</li>`;
+      h += `<li>${d}: <b>${e.score}</b> (+${e.gained}/−${e.lost}) ${e.daily ? "📅" : ""} ${e.diff || ""} ${e.training || ""}</li>`;
     });
     h += "</ul>";
   }
@@ -240,7 +312,6 @@ function renderProgress() {
   document.getElementById("progressBody").innerHTML = h;
 }
 
-// populate selects
 const timeSel = document.getElementById("timeMode");
 Object.values(TIME_MODES).forEach(m => {
   const o = document.createElement("option");
@@ -252,6 +323,12 @@ Object.values(DIFFICULTIES).forEach(m => {
   const o = document.createElement("option");
   o.value = m.id; o.textContent = m.label;
   diffSel.appendChild(o);
+});
+const trainSel = document.getElementById("training");
+Object.values(TRAININGS).forEach(m => {
+  const o = document.createElement("option");
+  o.value = m.id; o.textContent = m.label;
+  trainSel.appendChild(o);
 });
 const themeSel = document.getElementById("theme");
 Object.values(THEMES).forEach(m => {
@@ -265,5 +342,9 @@ ui.setStatus("Нажми «Старт», чтобы начать игру.");
 document.getElementById("best").textContent = game.getBest() ? `Рекорд: ${game.getBest()}` : "";
 const st = getStreak();
 document.getElementById("streakLine").textContent = st.count ? `🔥 Серия: ${st.count} дн.` : "";
+
+if ("serviceWorker" in navigator) {
+  navigator.serviceWorker.register("./sw.js").catch(() => {});
+}
 
 openModal(helpOverlay);

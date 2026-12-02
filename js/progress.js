@@ -1,4 +1,4 @@
-import { ACHIEVEMENTS, STORAGE_KEYS } from "./config.js";
+import { ACHIEVEMENTS, STORAGE_KEYS, NICK_COOLDOWN_DAYS } from "./config.js";
 
 function readJSON(key, fallback) {
   try {
@@ -35,8 +35,32 @@ export function getNick() {
   return localStorage.getItem(STORAGE_KEYS.nick) || "";
 }
 
+/** @returns {{ ok: boolean, msg?: string }} */
 export function setNick(n) {
-  localStorage.setItem(STORAGE_KEYS.nick, (n || "").trim().slice(0, 24));
+  const next = (n || "").trim().slice(0, 24);
+  const prev = getNick();
+  if (next === prev) return { ok: true };
+  const at = Number(localStorage.getItem(STORAGE_KEYS.nickChangedAt) || 0);
+  const waitMs = NICK_COOLDOWN_DAYS * 24 * 60 * 60 * 1000;
+  if (prev && at && Date.now() - at < waitMs) {
+    const left = Math.ceil((waitMs - (Date.now() - at)) / (24 * 60 * 60 * 1000));
+    return { ok: false, msg: `Ник можно менять раз в ${NICK_COOLDOWN_DAYS} дн. Осталось ~${left} дн.` };
+  }
+  localStorage.setItem(STORAGE_KEYS.nick, next);
+  localStorage.setItem(STORAGE_KEYS.nickChangedAt, String(Date.now()));
+  return { ok: true };
+}
+
+export function getTrainingId() {
+  return localStorage.getItem(STORAGE_KEYS.training) || "normal";
+}
+
+export function setTrainingId(id) {
+  localStorage.setItem(STORAGE_KEYS.training, id);
+}
+
+export function saveSessionLog(log) {
+  writeJSON(STORAGE_KEYS.sessionLog, log);
 }
 
 export function getThemeId() {

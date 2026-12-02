@@ -1,0 +1,10 @@
+{
+  "name": "Не зевай!",
+  "short_name": "Не зевай!",
+  "description": "Шахматный тренажёр — не зевай!",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#262421",
+  "theme_color": "#262421",
+  "lang": "ru"
+}

@@ -3,7 +3,9 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="theme-color" content="#262421">
 <title>Шахматный тренажёр: не зевай!</title>
+<link rel="manifest" href="./manifest.webmanifest">
 <link rel="stylesheet" href="./css/app.css">
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 </head>
@@ -26,7 +28,8 @@
   <div id="status"></div>
   <div id="panel">
     <button id="startBtn">▶ Старт</button>
-    <button id="hintBtn" class="secondary" title="Подсветка угроз">💡 Угроза</button>
+    <button id="pauseBtn" class="secondary">⏸ Пауза</button>
+    <button id="hintBtn" class="secondary" title="1 подсказка за партию">💡 Угроза (1)</button>
     <button id="lbBtn" class="secondary">🏆</button>
     <button id="progressBtn" class="secondary">📈</button>
     <button id="settingsBtn" class="secondary">⚙</button>
@@ -40,7 +43,10 @@
 
   <div id="footer">
     <div class="credit">Создатель игры: <a href="https://t.me/ibo_kto_imeet_tomy_dano_budet" target="_blank">@tot_samyj_kloun</a></div>
-    <button id="contactBtn" class="secondary">✉ Написать автору</button>
+    <div class="footer-actions">
+      <button id="contactBtn" class="secondary">✉ Автору</button>
+      <button id="addMenuBtn" class="secondary">➕ В меню</button>
+    </div>
   </div>
 
   <div id="overlay" class="modal">
@@ -62,12 +68,13 @@
     <div class="card">
       <h2>Как играть</h2>
       <div class="help-body">
-        <p><b>Цель.</b> Набрать максимум очков за выбранное время (60 / 90 / ∞).</p>
-        <p><b>Очки.</b> Съел чёрного — плюс цена: п1, к/с3, л5, ф9. Потерял своего — минус.</p>
-        <p><b>Фигуры не кончаются.</b> Вместо съеденной сразу новая. Свежая фигура один ход «замирает».</p>
-        <p><b>💡 Угроза.</b> Подсвечивает твоих под боем и кто бьёт. В старте мигает коротко.</p>
-        <p><b>📅 Ежедневка.</b> Одна и та же стартовая позиция у всех на день (сложность «норма», 90 с).</p>
-        <p><b>⚙ Настройки.</b> Ник в рейтинге, сложность ИИ, тема доски, время партии.</p>
+        <p><b>Цель.</b> Максимум очков за 60 / 90 / ∞.</p>
+        <p><b>Очки.</b> Съел — плюс цена фигуры, потерял — минус.</p>
+        <p><b>💡 Угроза.</b> 1 подсказка за партию (+ короткая вспышка на старте).</p>
+        <p><b>⏸ Пауза.</b> Останавливает таймер без сброса партии.</p>
+        <p><b>Тренировки.</b> Только взятия / только защита — в настройках.</p>
+        <p><b>🏆 Топы.</b> День (с 00:00 МСК), неделя (пн–вс МСК), общий.</p>
+        <p><b>📅 Ежедневка.</b> Одна стартовая позиция у всех на день.</p>
       </div>
       <button id="helpClose" class="full">Понятно, играем!</button>
     </div>
@@ -75,7 +82,14 @@
 
   <div id="lb" class="modal">
     <div class="card">
-      <h2>🏆 Топ-10</h2>
+      <h2 id="lbTitle">🏆 Топ</h2>
+      <p class="lb-hint" id="lbHint"></p>
+      <div class="lb-tabs">
+        <button type="button" class="secondary" data-lb-period="day">День</button>
+        <button type="button" class="secondary" data-lb-period="week">Неделя</button>
+        <button type="button" class="secondary on" data-lb-period="all">Общий</button>
+      </div>
+      <div class="lb-rank" id="lbRank"></div>
       <div class="lb-body scroll" id="lbBody"><div class="empty">Загружаю…</div></div>
       <button id="lbClose" class="full">Закрыть</button>
     </div>
@@ -85,7 +99,7 @@
     <div class="card">
       <h2>⚙ Настройки</h2>
       <div class="form-row">
-        <label for="nickInput">Ник в рейтинге</label>
+        <label for="nickInput">Ник (раз в 7 дней)</label>
         <input id="nickInput" maxlength="24" placeholder="Как в Telegram">
       </div>
       <div class="form-row">
@@ -95,6 +109,10 @@
       <div class="form-row">
         <label for="difficulty">Сложность ИИ</label>
         <select id="difficulty"></select>
+      </div>
+      <div class="form-row">
+        <label for="training">Тренировка</label>
+        <select id="training"></select>
       </div>
       <div class="form-row">
         <label for="theme">Тема доски</label>
