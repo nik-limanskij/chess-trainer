@@ -6,6 +6,7 @@ import {
   getBest, setBest, pushHistory, touchStreak, getStats, saveStats,
   evaluateAchievements, setDailyBest, todayISO, getStreak
 } from "./progress.js";
+import { startGameSession } from "./stats.js";
 
 /**
  * @param {object} ui — DOM-колбэки и элементы
@@ -392,6 +393,9 @@ export function createGame(ui, getSettings, tg) {
     if (ui.setHintState) ui.setHintState(hintsLeft);
     if (ui.setPauseState) ui.setPauseState(false);
 
+    // серверная сессия (античит): токен + started_at на стороне БД
+    startGameSession(tg);
+
     if (dailyMode) {
       rand = mulberry32(dateSeed(todayISO() + "|ne-zevay"));
       cfg = Object.assign({}, DIFFICULTIES.normal);
@@ -585,6 +589,7 @@ export function createGame(ui, getSettings, tg) {
       score,
       gameStartedAt,
       moveLog: moveLog.slice(),
+      capturesCount,
       gained: gainedPts,
       lost: lostPts
     });

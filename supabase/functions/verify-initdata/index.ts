@@ -1,10 +1,6 @@
 /**
- * Edge Function: проверка Telegram initData + submit_score (+ опционально журнал сессии).
- *
- * supabase functions deploy verify-initdata --no-verify-jwt
- * supabase secrets set TELEGRAM_BOT_TOKEN=...
- *
- * Клиент: EDGE_SCORE_URL в js/config.js
+ * Edge Function: HMAC initData + start/finish session.
+ * action=start | finish (по умолчанию finish/install)
  */
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
@@ -23,8 +19,9 @@ async function verifyTelegramInitData(initData: string, botToken: string): Promi
   const params = parseInitData(initData);
   const hash = params.hash;
   if (!hash) return false;
+  const authDate = Number(params.auth_date || 0);
+  if (!authDate || Math.abs(Date.now() / 1000 - authDate) > 86400) return false;
   delete params.hash;
-
   const dataCheckString = Object.keys(params).sort().map((k) => `${k}=${params[k]}`).join("\n");
   const enc = new TextEncoder();
   const secretKey = await crypto.subtle.importKey(
@@ -39,40 +36,37 @@ async function verifyTelegramInitData(initData: string, botToken: string): Promi
   return hex === hash;
 }
 
+const cors = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "authorization, apikey, content-type"
+};
+
+function db() {
+  return createClient(
+    Deno.env.get("SUPABASE_URL")!,
+    Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!
+  );
+}
+
 Deno.serve(async (req) => {
-  if (req.method === "OPTIONS") {
-    return new Response(null, {
-      headers: {
-        "Access-Control-Allow-Origin": "*",
-        "Access-Control-Allow-Headers": "authorization, apikey, content-type"
-      }
-    });
-  }
-  if (req.method !== "POST") {
-    return new Response("method not allowed", { status: 405 });
-  }
+  if (req.method === "OPTIONS") return new Response(null, { headers: cors });
+  if (req.method !== "POST") return new Response("method not allowed", { status: 405 });
 
   const botToken = Deno.env.get("TELEGRAM_BOT_TOKEN");
   if (!botToken) {
-    return Response.json({ ok: false, error: "no bot token" }, { status: 500 });
+    return Response.json({ ok: false, error: "no bot token" }, { status: 500, headers: cors });
   }
 
-  let body: {
-    initData?: string;
-    score?: number;
-    name?: string;
-    photo?: string;
-    session?: { playedSec?: number; moves?: unknown[]; gained?: number; lost?: number };
-  };
+  let body: Record<string, unknown>;
   try {
     body = await req.json();
   } catch {
-    return Response.json({ ok: false, error: "bad json" }, { status: 400 });
+    return Response.json({ ok: false, error: "bad json" }, { status: 400, headers: cors });
   }
 
-  const initData = body.initData || "";
+  const initData = String(body.initData || "");
   if (!(await verifyTelegramInitData(initData, botToken))) {
-    return Response.json({ ok: false, error: "bad initData" }, { status: 401 });
+    return Response.json({ ok: false, error: "bad initData" }, { status: 401, headers: cors });
   }
 
   const params = parseInitData(initData);
@@ -82,43 +76,67 @@ Deno.serve(async (req) => {
   } catch {
     user = null;
   }
-  if (!user || !user.id) {
-    return Response.json({ ok: false, error: "no user" }, { status: 400 });
+  if (!user?.id) {
+    return Response.json({ ok: false, error: "no user" }, { status: 400, headers: cors });
   }
 
-  let score = Number(body.score) || 0;
-  if (score < 0) score = 0;
+  const supabase = db();
+  const action = String(body.action || "finish");
+
+  if (action === "start") {
+    const { data, error } = await supabase.rpc("start_session", { p_id: user.id });
+    if (error) {
+      return Response.json({ ok: false, error: error.message }, { status: 500, headers: cors });
+    }
+    return Response.json({ ok: true, token: data }, { headers: cors });
+  }
+
+  const score = Math.max(0, Number(body.score) || 0);
   if (score > 150) {
-    return Response.json({ ok: false, error: "score too high" }, { status: 400 });
+    return Response.json({ ok: false, error: "score too high" }, { status: 400, headers: cors });
   }
 
-  // грубая сверка с журналом сессии (если прислали)
-  const session = body.session;
-  if (session && score > 0) {
-    if ((session.playedSec || 0) < 8) {
-      return Response.json({ ok: false, error: "too short" }, { status: 400 });
-    }
-    if (Array.isArray(session.moves) && session.moves.length === 0 && score > 0) {
-      return Response.json({ ok: false, error: "no moves" }, { status: 400 });
-    }
-  }
+  const sessionToken = body.sessionToken ? String(body.sessionToken) : "";
 
-  const supabase = createClient(
-    Deno.env.get("SUPABASE_URL")!,
-    Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!
-  );
+  if (score > 0) {
+    if (!sessionToken) {
+      return Response.json({ ok: false, error: "session_required" }, { status: 400, headers: cors });
+    }
+    // токен должен принадлежать этому Telegram user
+    const { data: sess, error: sErr } = await supabase
+      .from("game_sessions")
+      .select("player_id, finished_at")
+      .eq("token", sessionToken)
+      .maybeSingle();
+    if (sErr || !sess) {
+      return Response.json({ ok: false, error: "bad_token" }, { status: 400, headers: cors });
+    }
+    if (Number(sess.player_id) !== Number(user.id)) {
+      return Response.json({ ok: false, error: "token_hijack" }, { status: 403, headers: cors });
+    }
+
+    const { data, error } = await supabase.rpc("finish_session", {
+      p_token: sessionToken,
+      p_score: score,
+      p_name: body.name || user.first_name || null,
+      p_photo: body.photo || null,
+      p_captures: Number(body.captures) || 0,
+      p_moves_count: Number(body.movesCount) || 0
+    });
+    if (error) {
+      return Response.json({ ok: false, error: error.message }, { status: 500, headers: cors });
+    }
+    return Response.json({ ok: true, result: data }, { headers: cors });
+  }
 
   const { error } = await supabase.rpc("submit_score", {
     p_id: user.id,
     p_name: body.name || user.first_name || null,
     p_photo: body.photo || null,
-    p_score: score
+    p_score: 0
   });
-
   if (error) {
-    return Response.json({ ok: false, error: error.message }, { status: 500 });
+    return Response.json({ ok: false, error: error.message }, { status: 500, headers: cors });
   }
-  return Response.json({ ok: true }, {
-    headers: { "Access-Control-Allow-Origin": "*" }
-  });
+  return Response.json({ ok: true }, { headers: cors });
 });

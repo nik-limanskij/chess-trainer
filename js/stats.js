@@ -3,21 +3,117 @@ import {
   MAX_SUBMIT_SCORE, MIN_PLAYED_SEC_FOR_SCORE, PINNED_TOP_TG_ID
 } from "./config.js";
 import { getNick, saveSessionLog } from "./progress.js";
+import { sanitizeName } from "./anticheat.js";
 
 function headers() {
   return {
     apikey: SUPABASE_KEY,
     Authorization: "Bearer " + SUPABASE_KEY,
-    "Content-Type": "application/json"
+    "Content-Type": "application/json",
+    Prefer: "return=representation"
   };
 }
 
-export async function sendStats(p_id, p_name, p_photo, p_score, tg, session) {
+let activeSessionToken = null;
+let sessionsSupported = null; // null unknown, true/false
+
+export function getActiveSessionToken() {
+  return activeSessionToken;
+}
+
+export async function startGameSession(tg) {
+  if (!tg || !tg.initDataUnsafe || !tg.initDataUnsafe.user) {
+    activeSessionToken = null;
+    return null;
+  }
+  const id = Number(tg.initDataUnsafe.user.id);
+  try {
+    // Предпочтительно Edge: id берётся из signed initData (анти подмена p_id)
+    if (EDGE_SCORE_URL && tg.initData) {
+      const r = await fetch(EDGE_SCORE_URL, {
+        method: "POST",
+        headers: headers(),
+        body: JSON.stringify({ action: "start", initData: tg.initData })
+      });
+      if (r.ok) {
+        const data = await r.json();
+        if (data && data.token) {
+          activeSessionToken = data.token;
+          sessionsSupported = true;
+          return activeSessionToken;
+        }
+      }
+    }
+
+    const r = await fetch(SUPABASE_URL + "/rest/v1/rpc/start_session", {
+      method: "POST",
+      headers: headers(),
+      body: JSON.stringify({ p_id: id })
+    });
+    if (!r.ok) {
+      sessionsSupported = false;
+      activeSessionToken = null;
+      return null;
+    }
+    const token = await r.json();
+    activeSessionToken = typeof token === "string" ? token.replace(/"/g, "") : token;
+    sessionsSupported = true;
+    return activeSessionToken;
+  } catch (_) {
+    sessionsSupported = false;
+    activeSessionToken = null;
+    return null;
+  }
+}
+
+async function finishViaSession(p_id, p_name, p_photo, p_score, meta) {
+  const token = activeSessionToken;
+  if (!token) return { ok: false, error: "no_token" };
+
   const body = {
-    p_id: Number(p_id),
-    p_name: p_name || null,
+    p_token: token,
+    p_score: Number(p_score) || 0,
+    p_name: sanitizeName(p_name),
     p_photo: p_photo || null,
-    p_score: Number(p_score) || 0
+    p_captures: Number(meta.captures) || 0,
+    p_moves_count: Number(meta.movesCount) || 0
+  };
+
+  const r = await fetch(SUPABASE_URL + "/rest/v1/rpc/finish_session", {
+    method: "POST",
+    headers: headers(),
+    body: JSON.stringify(body),
+    keepalive: true
+  });
+  activeSessionToken = null;
+  if (!r.ok) return { ok: false, error: "http_" + r.status };
+  return r.json();
+}
+
+async function legacySubmit(p_id, p_name, p_photo, p_score) {
+  await fetch(SUPABASE_URL + "/rest/v1/rpc/submit_score", {
+    method: "POST",
+    headers: headers(),
+    body: JSON.stringify({
+      p_id: Number(p_id),
+      p_name: sanitizeName(p_name) || null,
+      p_photo: p_photo || null,
+      p_score: Number(p_score) || 0
+    }),
+    keepalive: true
+  });
+}
+
+export async function sendStats(p_id, p_name, p_photo, p_score, tg, session) {
+  const score = Number(p_score) || 0;
+  const name = sanitizeName(p_name);
+  const meta = {
+    captures: session && session.capturesCount != null
+      ? session.capturesCount
+      : (session && session.moves
+        ? session.moves.filter(m => m.kind === "capture").length
+        : 0),
+    movesCount: session && session.moves ? session.moves.length : 0
   };
 
   try {
@@ -27,22 +123,27 @@ export async function sendStats(p_id, p_name, p_photo, p_score, tg, session) {
         headers: headers(),
         body: JSON.stringify({
           initData: tg.initData,
-          score: body.p_score,
-          name: body.p_name,
-          photo: body.p_photo,
-          session: session || null
+          score,
+          name,
+          photo: p_photo || null,
+          sessionToken: activeSessionToken,
+          session: session || null,
+          captures: meta.captures,
+          movesCount: meta.movesCount
         }),
         keepalive: true
       });
+      activeSessionToken = null;
       return;
     }
 
-    await fetch(SUPABASE_URL + "/rest/v1/rpc/submit_score", {
-      method: "POST",
-      headers: headers(),
-      body: JSON.stringify(body),
-      keepalive: true
-    });
+    if (score > 0 && activeSessionToken) {
+      await finishViaSession(p_id, name, p_photo, score, meta);
+      return;
+    }
+
+    // install (0) или SQL сессий ещё нет
+    await legacySubmit(p_id, name, p_photo, score);
   } catch (_) { /* ignore */ }
 }
 
@@ -68,14 +169,18 @@ export function reportScore(tg, opts) {
   if (s > MAX_SUBMIT_SCORE) s = MAX_SUBMIT_SCORE;
   const name = getNick() || u.first_name;
 
+  const moves = opts.moveLog || [];
   const session = {
     startedAt: opts.gameStartedAt,
     endedAt: Date.now(),
     playedSec,
-    moves: opts.moveLog || [],
+    moves,
     gained: opts.gained,
     lost: opts.lost,
-    score: s
+    score: s,
+    capturesCount: opts.capturesCount != null
+      ? opts.capturesCount
+      : moves.filter(m => m.kind === "capture").length
   };
   saveSessionLog(session);
   sendStats(u.id, name, u.photo_url, s, tg, session);
@@ -124,7 +229,6 @@ async function fetchLeaderboardLegacy() {
   return r.json();
 }
 
-/** period: day | week | all */
 export async function fetchLeaderboard(period) {
   const p = period || "all";
   try {
@@ -134,7 +238,6 @@ export async function fetchLeaderboard(period) {
       try { return await fetchLeaderboardLegacy(); }
       catch (e2) { return []; }
     }
-    // день/неделя без SQL на сервере
     return { error: "need_sql", rows: [] };
   }
 }
