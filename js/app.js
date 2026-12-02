@@ -82,6 +82,12 @@ const ui = {
     btn.textContent = on ? "▶ Далее" : "⏸ Пауза";
     btn.classList.toggle("active-pause", !!on);
   },
+  setReshuffleState(left) {
+    const btn = document.getElementById("reshuffleBtn");
+    if (!btn) return;
+    btn.textContent = left > 0 ? `🔀 Сброс (${left})` : "🔀 —";
+    btn.disabled = left <= 0;
+  },
   showEnd(data) {
     document.getElementById("finalReason").textContent = data.reason;
     document.getElementById("finalScore").textContent = `Очки: ${data.score}`;
@@ -133,6 +139,7 @@ document.getElementById("resetBtn").addEventListener("click", () => {
 });
 document.getElementById("hintBtn").addEventListener("click", () => game.toggleThreatHint());
 document.getElementById("pauseBtn").addEventListener("click", () => game.togglePause());
+document.getElementById("reshuffleBtn").addEventListener("click", () => game.reshuffleBoard());
 
 document.getElementById("helpBtn").addEventListener("click", () => openModal(helpOverlay));
 document.getElementById("helpClose").addEventListener("click", () => closeModal(helpOverlay));
