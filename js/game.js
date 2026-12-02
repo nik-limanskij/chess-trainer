@@ -47,6 +47,9 @@ export function createGame(ui, getSettings, tg) {
   let showThreats = false;
   let hintsLeft = 1;
   let boardResetsLeft = 1;
+  let undosLeft = 1;
+  let pendingUndoSnap = null;
+  let undoSnapshot = null;
   let moveLog = [];
   let replayFrames = [];
   let lastTickSec = null;
@@ -92,14 +95,49 @@ export function createGame(ui, getSettings, tg) {
   }
 
   function updateHud() {
+    const threats = running ? threatMap().threatened.size : 0;
     ui.setHud({
       score,
       timeLeft: timeMode.seconds == null ? "∞" : timeLeft,
       timeDanger: timeMode.seconds != null && timeLeft <= 10,
       wcount: pieces.filter(p => p.color === "w").length,
       bcount: pieces.filter(p => p.color === "b").length,
+      threats,
       best
     });
+  }
+
+  function takeSnapshot() {
+    return {
+      pieces: pieces.map(p => ({ ...p })),
+      score,
+      scoreFromCaptures,
+      capturesCount,
+      gainedPts,
+      lostPts,
+      lossesCount,
+      queensTaken,
+      lastMove: lastMove ? { from: { ...lastMove.from }, to: { ...lastMove.to } } : null
+    };
+  }
+
+  function restoreSnapshot(snap) {
+    pieces = snap.pieces.map(p => ({ ...p }));
+    score = snap.score;
+    scoreFromCaptures = snap.scoreFromCaptures;
+    capturesCount = snap.capturesCount;
+    gainedPts = snap.gainedPts;
+    lostPts = snap.lostPts;
+    lossesCount = snap.lossesCount;
+    queensTaken = snap.queensTaken;
+    lastMove = snap.lastMove;
+    selected = null;
+    legal = { moves: [], caps: [] };
+    pendingClick = null;
+    animCapture = false;
+    animSlide = false;
+    turn = "w";
+    setBusy(false);
   }
 
   function render(opts) {
@@ -206,6 +244,7 @@ export function createGame(ui, getSettings, tg) {
           render();
           return;
         }
+        pendingUndoSnap = takeSnapshot();
         lastMove = { from, to: { r, c } };
         animCapture = false;
         animSlide = true;
@@ -273,6 +312,7 @@ export function createGame(ui, getSettings, tg) {
     const pts = PIECE_POINTS[victim.type];
     const from = { r: capturer.r, c: capturer.c };
 
+    pendingUndoSnap = takeSnapshot();
     score += pts;
     scoreFromCaptures += pts;
     capturesCount++;
@@ -322,6 +362,36 @@ export function createGame(ui, getSettings, tg) {
     pieces.push(piece);
   }
 
+  function sealUndoPoint() {
+    if (pendingUndoSnap) {
+      undoSnapshot = pendingUndoSnap;
+      pendingUndoSnap = null;
+      if (ui.setUndoState) ui.setUndoState(undosLeft);
+    }
+  }
+
+  function undoLastTurn() {
+    if (!running || userPaused || busy) {
+      ui.setStatus(busy ? "Подожди ход чёрных." : "Отмена недоступна.");
+      return false;
+    }
+    if (undosLeft <= 0 || !undoSnapshot) {
+      ui.setStatus("Отмена уже использована или нечего откатывать.");
+      return false;
+    }
+    undosLeft--;
+    restoreSnapshot(undoSnapshot);
+    undoSnapshot = null;
+    pendingUndoSnap = null;
+    moveLog.push({ t: Date.now(), kind: "undo" });
+    pushFrame("отмена");
+    if (ui.setUndoState) ui.setUndoState(undosLeft);
+    ui.setStatus("↩ Ход отменён (1 раз за партию).");
+    updateHud();
+    render();
+    return true;
+  }
+
   function aiMove() {
     if (!running || userPaused) return;
     setBusy(true);
@@ -369,6 +439,7 @@ export function createGame(ui, getSettings, tg) {
     if (!allMoves.length) {
       setBusy(false);
       turn = "w";
+      sealUndoPoint();
       ui.setStatus("Чёрные полностью заблокированы. Твой ход!");
       return;
     }
@@ -406,6 +477,7 @@ export function createGame(ui, getSettings, tg) {
     render();
     updateHud();
     pushFrame("ход чёрных");
+    sealUndoPoint();
     setTimeout(() => { animSlide = false; }, 240);
   }
 
@@ -442,6 +514,7 @@ export function createGame(ui, getSettings, tg) {
     updateHud();
     render();
     pushFrame("−" + pts);
+    sealUndoPoint();
     setTimeout(() => { animCapture = false; }, 350);
   }
 
@@ -564,6 +637,9 @@ export function createGame(ui, getSettings, tg) {
     showThreats = false;
     hintsLeft = 1;
     boardResetsLeft = 1;
+    undosLeft = 1;
+    undoSnapshot = null;
+    pendingUndoSnap = null;
     moveLog = [];
     replayFrames = [];
     clearInterval(replayTimer);
@@ -573,6 +649,7 @@ export function createGame(ui, getSettings, tg) {
     if (ui.setHintState) ui.setHintState(hintsLeft);
     if (ui.setPauseState) ui.setPauseState(false);
     if (ui.setReshuffleState) ui.setReshuffleState(boardResetsLeft);
+    if (ui.setUndoState) ui.setUndoState(undosLeft);
 
     // серверная сессия (античит): токен + started_at на стороне БД
     startGameSession(tg);
@@ -863,6 +940,7 @@ export function createGame(ui, getSettings, tg) {
     newGame,
     resetBoard,
     reshuffleBoard,
+    undoLastTurn,
     toggleThreatHint,
     togglePause,
     pauseForModal,
