@@ -45,6 +45,7 @@ export function createGame(ui, getSettings, tg) {
   let dailyMode = false;
   let showThreats = false;
   let hintsLeft = 1;
+  let boardResetsLeft = 1;
   let moveLog = [];
   let lastTickSec = null;
   let animCapture = false;
@@ -147,22 +148,45 @@ export function createGame(ui, getSettings, tg) {
 
   function handleSquare(r, c) {
     const p = at(r, c);
+
+    // Клик по чёрному: если выбранная белая его бьёт — всегда взятие
+    // (пересчитываем legal, чтобы не ловить устаревшие подсказки)
+    if (selected && p && p.color === "b") {
+      const mover = at(selected.r, selected.c);
+      if (mover && mover.color === "w") {
+        legal = pieceMoves(mover);
+        if (legal.caps.some(m => m[0] === r && m[1] === c)) {
+          doPlayerCapture(r, c);
+          return;
+        }
+      }
+    }
+
     if (selected) {
+      const mover = at(selected.r, selected.c);
+      if (mover) legal = pieceMoves(mover);
+
       if (legal.caps.some(m => m[0] === r && m[1] === c)) {
         doPlayerCapture(r, c);
         return;
       }
       if (!training.capturesOnly && legal.moves.some(m => m[0] === r && m[1] === c)) {
         const from = { r: selected.r, c: selected.c };
-        const mover = at(from.r, from.c);
+        const piece = at(from.r, from.c);
+        if (!piece) {
+          selected = null;
+          legal = { moves: [], caps: [] };
+          render();
+          return;
+        }
         lastMove = { from, to: { r, c } };
         animCapture = false;
-        mover.r = r; mover.c = c;
-        moveLog.push({ t: Date.now(), kind: "move", from, to: { r, c }, type: mover.type });
+        piece.r = r; piece.c = c;
+        moveLog.push({ t: Date.now(), kind: "move", from, to: { r, c }, type: piece.type });
         selected = null;
         legal = { moves: [], caps: [] };
         turn = "b";
-        ui.setStatus(maybePromote(mover)
+        ui.setStatus(maybePromote(piece)
           ? "Пешка дошла до края — теперь это ферзь! Ход чёрных…"
           : "Ход чёрных…");
         render();
@@ -175,6 +199,25 @@ export function createGame(ui, getSettings, tg) {
         return;
       }
     }
+
+    // Клик по чёрному без выбора: автовыбор единственной белой, которая бьёт
+    if (p && p.color === "b") {
+      const attackers = pieces.filter(w => {
+        if (w.color !== "w") return false;
+        return pieceMoves(w).caps.some(m => m[0] === r && m[1] === c);
+      });
+      if (attackers.length === 1) {
+        selected = { r: attackers[0].r, c: attackers[0].c };
+        legal = pieceMoves(attackers[0]);
+        doPlayerCapture(r, c);
+        return;
+      }
+      if (attackers.length > 1) {
+        ui.setStatus("Несколько фигур бьют сюда — сначала выбери, кем брать.");
+        return;
+      }
+    }
+
     if (p && p.color === "w") {
       selected = { r, c };
       legal = pieceMoves(p);
@@ -188,9 +231,17 @@ export function createGame(ui, getSettings, tg) {
 
   function doPlayerCapture(r, c) {
     const victim = at(r, c);
+    if (!victim || victim.color === "w") {
+      ui.setStatus("Некого брать на этой клетке.");
+      return;
+    }
+    const capturer = selected ? at(selected.r, selected.c) : null;
+    if (!capturer || capturer.color !== "w") {
+      ui.setStatus("Сначала выбери свою фигуру.");
+      return;
+    }
     const pts = PIECE_POINTS[victim.type];
-    const from = { r: selected.r, c: selected.c };
-    const capturer = at(from.r, from.c);
+    const from = { r: capturer.r, c: capturer.c };
 
     score += pts;
     scoreFromCaptures += pts;
@@ -198,14 +249,17 @@ export function createGame(ui, getSettings, tg) {
     gainedPts += pts;
     if (victim.type === "q") queensTaken++;
 
+    // Сначала снимаем жертву и ставим свою, ПОТОМ спавн —
+    // иначе новая чёрная могла появиться на клетке взятия (две фигуры в одной).
     pieces = pieces.filter(p => p !== victim);
+    capturer.r = r;
+    capturer.c = c;
     spawnPiece("b");
     haptic("capture");
     audio.soundCapture();
 
     lastMove = { from, to: { r, c } };
     animCapture = true;
-    capturer.r = r; capturer.c = c;
     moveLog.push({ t: Date.now(), kind: "capture", from, to: { r, c }, pts, type: victim.type });
     selected = null;
     legal = { moves: [], caps: [] };
@@ -323,20 +377,23 @@ export function createGame(ui, getSettings, tg) {
     const victim = pick.victim;
     const pts = PIECE_POINTS[victim.type];
     const from = { r: pick.p.r, c: pick.p.c };
+    const toR = victim.r, toC = victim.c;
 
     score -= pts;
     lostPts += pts;
     lossesCount++;
     pieces = pieces.filter(p => p !== victim);
+    // Сначала ход чёрных на клетку жертвы, потом спавн белой
+    pick.p.r = toR;
+    pick.p.c = toC;
+    pick.p.justSpawned = false;
     spawnPiece("w");
     haptic("loss");
     audio.soundLoss();
 
-    lastMove = { from, to: { r: victim.r, c: victim.c } };
+    lastMove = { from, to: { r: toR, c: toC } };
     animCapture = true;
-    pick.p.r = victim.r; pick.p.c = victim.c;
-    pick.p.justSpawned = false;
-    moveLog.push({ t: Date.now(), kind: "loss", from, to: { r: victim.r, c: victim.c }, pts, type: victim.type });
+    moveLog.push({ t: Date.now(), kind: "loss", from, to: { r: toR, c: toC }, pts, type: victim.type });
     const promoted = maybePromote(pick.p);
     setBusy(false);
     turn = "w";
@@ -379,36 +436,8 @@ export function createGame(ui, getSettings, tg) {
     }, 1000);
   }
 
-  function newGame() {
-    const s = getSettings();
-    cfg = Object.assign({}, DIFFICULTIES[s.difficultyId] || DIFFICULTIES.normal);
-    timeMode = TIME_MODES[s.timeModeId] || TIME_MODES["90"];
-    training = TRAININGS[s.trainingId] || TRAININGS.normal;
-    dailyMode = !!s.daily;
-    showThreats = false;
-    hintsLeft = 1;
-    moveLog = [];
-    userPaused = false;
-    pendingClick = null;
-    if (ui.setHintState) ui.setHintState(hintsLeft);
-    if (ui.setPauseState) ui.setPauseState(false);
-
-    // серверная сессия (античит): токен + started_at на стороне БД
-    startGameSession(tg);
-
-    if (dailyMode) {
-      rand = mulberry32(dateSeed(todayISO() + "|ne-zevay"));
-      cfg = Object.assign({}, DIFFICULTIES.normal);
-      timeMode = TIME_MODES["90"];
-      training = TRAININGS.normal;
-    } else {
-      rand = Math.random;
-    }
-
-    if (training.defenseFocus) {
-      cfg.startBlack = Math.min(6, (cfg.startBlack || 4) + 1);
-    }
-
+  /** Расставить фигуры заново (очки/таймер не трогает). */
+  function setupBoardPieces() {
     pieces = [];
     const taken = [];
     for (let i = 0; i < cfg.startWhite; i++) {
@@ -448,10 +477,78 @@ export function createGame(ui, getSettings, tg) {
     }
     if (!placed) {
       const w = pieces.find(p => p.color === "w");
-      const spots = [[w.r + 1, w.c], [w.r - 1, w.c], [w.r, w.c + 1], [w.r, w.c - 1]];
-      const ok = spots.find(([r, c]) => inBoard(r, c) && !at(r, c));
-      if (ok) pieces.push({ r: ok[0], c: ok[1], color: "b", type: "q", justSpawned: false });
+      if (w) {
+        const spots = [[w.r + 1, w.c], [w.r - 1, w.c], [w.r, w.c + 1], [w.r, w.c - 1]];
+        const ok = spots.find(([r, c]) => inBoard(r, c) && !at(r, c));
+        if (ok) pieces.push({ r: ok[0], c: ok[1], color: "b", type: "q", justSpawned: false });
+      }
     }
+  }
+
+  /** 1 раз за партию: полный реролл доски, очки и время сохраняются. */
+  function reshuffleBoard() {
+    if (!running || userPaused) return false;
+    if (boardResetsLeft <= 0) {
+      ui.setStatus("Сброс доски уже использован в этой партии.");
+      return false;
+    }
+    if (busy) {
+      ui.setStatus("Подожди ход чёрных — потом сброс.");
+      return false;
+    }
+    boardResetsLeft--;
+    pendingClick = null;
+    selected = null;
+    legal = { moves: [], caps: [] };
+    lastMove = null;
+    animCapture = false;
+    setupBoardPieces();
+    turn = "w";
+    setBusy(false);
+    moveLog.push({ t: Date.now(), kind: "reshuffle" });
+    if (ui.setReshuffleState) ui.setReshuffleState(boardResetsLeft);
+    ui.setStatus(
+      "🔀 Доска сброшена (1 раз за партию). Очки и таймер на месте. Кто-то снова целится!"
+    );
+    updateHud();
+    render();
+    flashThreatsBriefly();
+    return true;
+  }
+
+  function newGame() {
+    const s = getSettings();
+    cfg = Object.assign({}, DIFFICULTIES[s.difficultyId] || DIFFICULTIES.normal);
+    timeMode = TIME_MODES[s.timeModeId] || TIME_MODES["90"];
+    training = TRAININGS[s.trainingId] || TRAININGS.normal;
+    dailyMode = !!s.daily;
+    showThreats = false;
+    hintsLeft = 1;
+    boardResetsLeft = 1;
+    moveLog = [];
+    userPaused = false;
+    pendingClick = null;
+    if (ui.setHintState) ui.setHintState(hintsLeft);
+    if (ui.setPauseState) ui.setPauseState(false);
+    if (ui.setReshuffleState) ui.setReshuffleState(boardResetsLeft);
+
+    // серверная сессия (античит): токен + started_at на стороне БД
+    startGameSession(tg);
+
+    if (dailyMode) {
+      rand = mulberry32(dateSeed(todayISO() + "|ne-zevay"));
+      cfg = Object.assign({}, DIFFICULTIES.normal);
+      timeMode = TIME_MODES["90"];
+      training = TRAININGS.normal;
+    } else {
+      rand = Math.random;
+    }
+
+    if (training.defenseFocus) {
+      cfg.startBlack = Math.min(6, (cfg.startBlack || 4) + 1);
+    }
+
+    setupBoardPieces();
 
     score = 0;
     scoreFromCaptures = 0;
@@ -670,6 +767,7 @@ export function createGame(ui, getSettings, tg) {
   return {
     newGame,
     resetBoard,
+    reshuffleBoard,
     toggleThreatHint,
     togglePause,
     pauseForModal,
