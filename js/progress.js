@@ -76,6 +76,13 @@ export function setHapticOn(on) { localStorage.setItem(STORAGE_KEYS.haptic, on ?
 export function getSoftThreatsOn() { return flag(STORAGE_KEYS.softThreats, true); }
 export function setSoftThreatsOn(on) { localStorage.setItem(STORAGE_KEYS.softThreats, on ? "1" : "0"); }
 
+export function hasSeenTutorial() {
+  return localStorage.getItem(STORAGE_KEYS.seenTutorial) === "1";
+}
+export function markTutorialSeen() {
+  localStorage.setItem(STORAGE_KEYS.seenTutorial, "1");
+}
+
 export function getThemeId() {
   return localStorage.getItem(STORAGE_KEYS.theme) || "classic";
 }

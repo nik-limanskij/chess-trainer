@@ -3,7 +3,7 @@ import {
   MAX_SUBMIT_SCORE, MIN_PLAYED_SEC_FOR_SCORE, PINNED_TOP_TG_ID
 } from "./config.js";
 import { getNick, saveSessionLog } from "./progress.js";
-import { sanitizeName } from "./anticheat.js";
+import { sanitizeName, validateFinish } from "./anticheat.js";
 
 function headers() {
   return {
@@ -155,7 +155,10 @@ export function reportInstall(tg) {
 }
 
 export function reportScore(tg, opts) {
+  // Без живого Telegram WebApp ненулевой score не отправляем (анти локальный forge)
   if (!tg || !tg.initDataUnsafe || !tg.initDataUnsafe.user) return;
+  if (!tg.initData && (Number(opts.finalScore) || 0) > 0) return;
+
   const u = tg.initDataUnsafe.user;
   let s = Number(opts.finalScore) || 0;
   if (s < 0) s = 0;
@@ -165,11 +168,23 @@ export function reportScore(tg, opts) {
   const playedSec = opts.gameStartedAt
     ? Math.max(0, Math.round((Date.now() - opts.gameStartedAt) / 1000))
     : 0;
-  if (s > 0 && playedSec < MIN_PLAYED_SEC_FOR_SCORE) return;
-  if (s > MAX_SUBMIT_SCORE) s = MAX_SUBMIT_SCORE;
-  const name = getNick() || u.first_name;
-
   const moves = opts.moveLog || [];
+  const capturesCount = opts.capturesCount != null
+    ? opts.capturesCount
+    : moves.filter(m => m.kind === "capture").length;
+
+  const checked = validateFinish({
+    elapsedSec: playedSec,
+    score: s,
+    captures: capturesCount,
+    movesCount: moves.filter(m => m.kind === "capture" || m.kind === "move").length
+  });
+  if (!checked.ok) return;
+  s = checked.score;
+  if (s > MAX_SUBMIT_SCORE) s = MAX_SUBMIT_SCORE;
+  if (s > 0 && playedSec < MIN_PLAYED_SEC_FOR_SCORE) return;
+
+  const name = getNick() || u.first_name;
   const session = {
     startedAt: opts.gameStartedAt,
     endedAt: Date.now(),
@@ -178,9 +193,7 @@ export function reportScore(tg, opts) {
     gained: opts.gained,
     lost: opts.lost,
     score: s,
-    capturesCount: opts.capturesCount != null
-      ? opts.capturesCount
-      : moves.filter(m => m.kind === "capture").length
+    capturesCount
   };
   saveSessionLog(session);
   sendStats(u.id, name, u.photo_url, s, tg, session);

@@ -8,7 +8,8 @@ import {
   getNick, setNick, getThemeId, setThemeId, getTimeModeId, setTimeModeId,
   getDifficultyId, setDifficultyId, getTrainingId, setTrainingId,
   getHistory, getStreak, getUnlocked, getDaily, getStats, todayISO,
-  getSoundOn, setSoundOn, getHapticOn, setHapticOn, getSoftThreatsOn, setSoftThreatsOn
+  getSoundOn, setSoundOn, getHapticOn, setHapticOn, getSoftThreatsOn, setSoftThreatsOn,
+  hasSeenTutorial, markTutorialSeen
 } from "./progress.js";
 
 const tg = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : null;
@@ -54,13 +55,18 @@ applyTheme(getThemeId());
 
 const ui = {
   boardEl,
-  setHud({ score, timeLeft, timeDanger, wcount, bcount, best }) {
+  setHud({ score, timeLeft, timeDanger, wcount, bcount, threats, best }) {
     document.getElementById("score").textContent = score;
     const timer = document.getElementById("timer");
     timer.textContent = timeLeft;
     timer.classList.toggle("danger", !!timeDanger);
     document.getElementById("wcount").textContent = wcount;
     document.getElementById("bcount").textContent = bcount;
+    const thr = document.getElementById("threats");
+    if (thr) {
+      thr.textContent = threats != null ? threats : 0;
+      thr.parentElement.classList.toggle("danger", (threats || 0) > 0);
+    }
     document.getElementById("best").textContent = best ? `Рекорд: ${best}` : "";
     const st = getStreak();
     const streakEl = document.getElementById("streakLine");
@@ -92,6 +98,13 @@ const ui = {
     btn.textContent = "🔀";
     btn.disabled = left <= 0;
     btn.title = left > 0 ? "Сброс доски (1)" : "Сброс уже использован";
+  },
+  setUndoState(left) {
+    const btn = document.getElementById("undoBtn");
+    if (!btn) return;
+    btn.textContent = "↩";
+    btn.disabled = left <= 0;
+    btn.title = left > 0 ? "Отменить ход (1)" : "Отмена уже использована";
   },
   showEnd(data) {
     document.getElementById("finalReason").textContent = data.reason;
@@ -146,6 +159,7 @@ document.getElementById("resetBtn").addEventListener("click", () => {
 });
 document.getElementById("hintBtn").addEventListener("click", () => game.toggleThreatHint());
 document.getElementById("pauseBtn").addEventListener("click", () => game.togglePause());
+document.getElementById("undoBtn").addEventListener("click", () => game.undoLastTurn());
 document.getElementById("reshuffleBtn").addEventListener("click", () => game.reshuffleBoard());
 document.getElementById("moreBtn").addEventListener("click", () => {
   document.getElementById("moreBar").classList.toggle("open");
@@ -153,8 +167,16 @@ document.getElementById("moreBtn").addEventListener("click", () => {
 document.getElementById("replayBtn").addEventListener("click", () => game.playReplay());
 
 document.getElementById("helpBtn").addEventListener("click", () => openModal(helpOverlay));
-document.getElementById("helpClose").addEventListener("click", () => closeModal(helpOverlay));
-helpOverlay.addEventListener("click", e => { if (e.target === helpOverlay) closeModal(helpOverlay); });
+document.getElementById("helpClose").addEventListener("click", () => {
+  markTutorialSeen();
+  closeModal(helpOverlay);
+});
+helpOverlay.addEventListener("click", e => {
+  if (e.target === helpOverlay) {
+    markTutorialSeen();
+    closeModal(helpOverlay);
+  }
+});
 
 document.getElementById("settingsBtn").addEventListener("click", () => {
   syncSettingsForm();
@@ -272,8 +294,13 @@ async function showLeaderboard(period) {
   const raw = await fetchLeaderboard(p);
   if (raw && raw.error === "need_sql") {
     lbBody.innerHTML =
-      '<div class="empty">Топ дня/недели появится после применения SQL автором ' +
-      "(файл supabase/submit_score_guarded.sql). Общий топ пока через вкладку «Общий».</div>";
+      '<div class="empty">' +
+      "<b>Топ дня/недели пока выключен на сервере.</b><br>" +
+      "Автору нужно один раз выполнить SQL из файла " +
+      "<code>supabase/submit_score_guarded.sql</code> " +
+      "(инструкция в <code>ДЛЯ_НИКА.md</code>).<br>" +
+      "Пока смотри вкладку «Общий» — она уже работает." +
+      "</div>";
     return;
   }
 
@@ -371,4 +398,4 @@ if ("serviceWorker" in navigator) {
   navigator.serviceWorker.register("./sw.js").catch(() => {});
 }
 
-openModal(helpOverlay);
+if (!hasSeenTutorial()) openModal(helpOverlay);

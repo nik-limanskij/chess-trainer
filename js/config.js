@@ -85,5 +85,6 @@ export const STORAGE_KEYS = {
   sessionLog: "trainer_last_session",
   sound: "trainer_sound",
   haptic: "trainer_haptic",
-  softThreats: "trainer_soft_threats"
+  softThreats: "trainer_soft_threats",
+  seenTutorial: "trainer_seen_tutorial"
 };
