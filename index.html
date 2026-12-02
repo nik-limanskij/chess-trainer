@@ -315,6 +315,14 @@ function haptic(kind) {
 // ------------------ Статистика (Supabase) ------------------
 const SUPABASE_URL = "https://epxobiceummsnfefnnje.supabase.co";
 const SUPABASE_KEY = "sb_publishable_6281sJx0pB6U2KjOt1_6ug_-aK45psj";
+// Мягкий потолок на клиенте (серверный — в supabase/submit_score_guarded.sql).
+// Текущий топ ~100; запас на сильную игру. Полная защита только на сервере.
+const MAX_SUBMIT_SCORE = 200;
+const MIN_PLAYED_SEC_FOR_SCORE = 8; // нулевой score (install) не трогаем
+
+let gameStartedAt = 0;   // Date.now() в момент newGame
+let capturesCount = 0;   // сколько взятий сделал игрок за партию
+let scoreFromCaptures = 0; // сумма очков только из взятий (сверка с score)
 
 async function sendStats(p_id, p_name, p_photo, p_score) {
   try {
@@ -347,7 +355,22 @@ function reportInstall() {
 function reportScore(finalScore) {
   if (!tg || !tg.initDataUnsafe || !tg.initDataUnsafe.user) return;
   const u = tg.initDataUnsafe.user;
-  sendStats(u.id, u.first_name, u.photo_url, finalScore);
+
+  // Клиентские заслоны от случайного/наивного подлога.
+  // Обход через DevTools всё ещё возможен — режет только supabase/*.sql у автора.
+  let s = Number(finalScore) || 0;
+  if (s < 0) s = 0;
+  if (s !== scoreFromCaptures || s !== score) {
+    // очки должны совпасть с суммой взятий за эту партию
+    s = Math.min(s, scoreFromCaptures, score);
+  }
+  const playedSec = gameStartedAt
+    ? Math.max(0, Math.round((Date.now() - gameStartedAt) / 1000))
+    : 0;
+  if (s > 0 && playedSec < MIN_PLAYED_SEC_FOR_SCORE) return;
+  if (s > MAX_SUBMIT_SCORE) s = MAX_SUBMIT_SCORE;
+
+  sendStats(u.id, u.first_name, u.photo_url, s);
 }
 
 reportInstall();
@@ -574,6 +597,9 @@ function newGame() {
   }
 
   score = 0;
+  scoreFromCaptures = 0;
+  capturesCount = 0;
+  gameStartedAt = Date.now();
   selected = null;
   lastMove = null;
   running = true;
@@ -676,6 +702,8 @@ function doPlayerCapture(r, c) {
   const capturer = at(from.r, from.c);
 
   score += pts;
+  scoreFromCaptures += pts;
+  capturesCount++;
   pieces = pieces.filter(p => p !== victim);
   spawnPiece("b");
   haptic("capture");
