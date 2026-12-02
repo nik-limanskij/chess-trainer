@@ -26,16 +26,19 @@
 
   <div id="board"></div>
   <div id="status"></div>
-  <div id="panel">
+  <div id="panel" class="compact">
     <button id="startBtn">▶ Старт</button>
-    <button id="pauseBtn" class="secondary">⏸ Пауза</button>
-    <button id="hintBtn" class="secondary" title="1 подсказка за партию">💡 Угроза (1)</button>
-    <button id="reshuffleBtn" class="secondary" title="1 раз за партию: новая расстановка, очки и время сохраняются">🔀 Сброс (1)</button>
+    <button id="pauseBtn" class="secondary" title="Пауза">⏸</button>
+    <button id="hintBtn" class="secondary" title="1 подсказка за партию">💡</button>
+    <button id="reshuffleBtn" class="secondary" title="Сброс доски 1 раз за партию">🔀</button>
+    <button id="moreBtn" class="secondary" title="Ещё">⋯</button>
+  </div>
+  <div id="moreBar">
     <button id="lbBtn" class="secondary">🏆</button>
     <button id="progressBtn" class="secondary">📈</button>
     <button id="settingsBtn" class="secondary">⚙</button>
     <button id="helpBtn" class="secondary">?</button>
-    <button id="resetBtn" class="secondary">↺</button>
+    <button id="resetBtn" class="secondary" title="Стоп / очистка">↺</button>
   </div>
   <div class="meta-row">
     <div id="best"></div>
@@ -60,6 +63,7 @@
       <div class="new-ach" id="newAch" style="display:none"></div>
       <div class="actions">
         <button id="againBtn">Ещё раз!</button>
+        <button id="replayBtn" class="secondary" style="display:none">▶ Replay</button>
         <button id="shareBtn" class="secondary">↗ Поделиться</button>
       </div>
     </div>
@@ -69,14 +73,13 @@
     <div class="card">
       <h2>Как играть</h2>
       <div class="help-body">
-        <p><b>Цель.</b> Максимум очков за 60 / 90 / ∞.</p>
+        <p><b>Цель.</b> Максимум очков за блиц 30 / 60 / 90 / ∞.</p>
         <p><b>Очки.</b> Съел — плюс цена фигуры, потерял — минус.</p>
-        <p><b>💡 Угроза.</b> 1 подсказка за партию (+ короткая вспышка на старте).</p>
-        <p><b>🔀 Сброс.</b> 1 раз за партию — новая расстановка фигур. Очки и таймер не сбрасываются.</p>
-        <p><b>⏸ Пауза.</b> Останавливает таймер без сброса партии.</p>
-        <p><b>Тренировки.</b> Только взятия / только защита — в настройках.</p>
-        <p><b>🏆 Топы.</b> День (с 00:00 МСК), неделя (пн–вс МСК), общий.</p>
-        <p><b>📅 Ежедневка.</b> Одна стартовая позиция у всех на день.</p>
+        <p><b>Под боем.</b> Твои фигуры под ударом слегка мигают всегда; 💡 — яркая подсказка 1 раз.</p>
+        <p><b>🔀 Сброс.</b> 1 раз за партию — новая расстановка. Очки и таймер сохраняются.</p>
+        <p><b>⏸ Пауза.</b> Таймер стоп без сброса партии.</p>
+        <p><b>▶ Replay.</b> После партии можно прокрутить ходы.</p>
+        <p><b>🏆 Топы.</b> День / неделя (МСК) / общий.</p>
       </div>
       <button id="helpClose" class="full">Понятно, играем!</button>
     </div>
@@ -119,6 +122,18 @@
       <div class="form-row">
         <label for="theme">Тема доски</label>
         <select id="theme"></select>
+      </div>
+      <div class="form-row check">
+        <input type="checkbox" id="soundToggle" checked>
+        <label for="soundToggle">🔊 Звук</label>
+      </div>
+      <div class="form-row check">
+        <input type="checkbox" id="hapticToggle" checked>
+        <label for="hapticToggle">📳 Вибрация</label>
+      </div>
+      <div class="form-row check">
+        <input type="checkbox" id="softThreatToggle" checked>
+        <label for="softThreatToggle">🔴 Мягкая подсветка «под боем»</label>
       </div>
       <button id="settingsClose" class="full">Сохранить</button>
     </div>

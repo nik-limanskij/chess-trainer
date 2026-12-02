@@ -1,8 +1,10 @@
 /** Короткий звук через Web Audio — без внешних файлов. */
+import { getSoundOn } from "./progress.js";
 
 let ctx = null;
 
 function ac() {
+  if (!getSoundOn()) return null;
   if (!ctx) {
     const AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) return null;

@@ -18,6 +18,7 @@ export const AUTHOR_LINK = "https://t.me/ibo_kto_imeet_tomy_dano_budet";
 export const APP_URL = "https://nik-limanskij.github.io/chess-trainer/";
 
 export const TIME_MODES = {
+  30: { id: "30", label: "Блиц 30 с", seconds: 30 },
   60: { id: "60", label: "60 с", seconds: 60 },
   90: { id: "90", label: "90 с", seconds: 90 },
   inf: { id: "inf", label: "∞", seconds: null }
@@ -81,5 +82,8 @@ export const STORAGE_KEYS = {
   achievements: "trainer_achievements",
   stats: "trainer_stats",
   daily: "trainer_daily",
-  sessionLog: "trainer_last_session"
+  sessionLog: "trainer_last_session",
+  sound: "trainer_sound",
+  haptic: "trainer_haptic",
+  softThreats: "trainer_soft_threats"
 };

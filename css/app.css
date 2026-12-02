@@ -92,7 +92,53 @@ h1 { font-size: 20px; margin-bottom: 4px; }
   60% { transform: scale(1.18); opacity: 1; }
   100% { transform: scale(1); }
 }
+.sq.anim-slide .piece {
+  animation: slide-in 0.22s ease-out;
+}
+@keyframes slide-in {
+  from { transform: translate(var(--dx, 0), var(--dy, 0)); opacity: 0.85; }
+  to { transform: translate(0, 0); opacity: 1; }
+}
+.sq.soft-threat::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: rgba(220, 40, 40, 0.18);
+  z-index: 1;
+  pointer-events: none;
+  animation: soft-pulse 1.6s ease-in-out infinite;
+}
+@keyframes soft-pulse {
+  0%, 100% { opacity: 0.55; }
+  50% { opacity: 1; }
+}
 button.active-pause { background: #c9a227 !important; color: #1a1a1a; }
+button:disabled { opacity: 0.45; cursor: default; }
+#panel.compact {
+  gap: 6px;
+  max-width: 360px;
+}
+#panel.compact button {
+  padding: 9px 12px;
+  font-size: 13px;
+  min-width: 44px;
+}
+#moreBar {
+  display: none;
+  margin-top: 8px;
+  gap: 6px;
+  flex-wrap: wrap;
+  justify-content: center;
+  max-width: 360px;
+}
+#moreBar.open { display: flex; }
+#moreBar button { padding: 8px 12px; font-size: 13px; }
+.form-row.check {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+}
+.form-row.check input { width: auto; }
 .lb-tabs {
   display: flex;
   gap: 6px;
