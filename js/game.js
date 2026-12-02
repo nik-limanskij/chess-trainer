@@ -1,0 +1,595 @@
+import { PIECE_POINTS, PIECE_NAMES, POOL, DIFFICULTIES, TIME_MODES } from "./config.js";
+import { createMoveEngine, mulberry32, dateSeed } from "./moves.js";
+import { pieceSVG } from "./pieces.js";
+import * as audio from "./audio.js";
+import {
+  getBest, setBest, pushHistory, touchStreak, getStats, saveStats,
+  evaluateAchievements, setDailyBest, todayISO, getStreak
+} from "./progress.js";
+
+/**
+ * @param {object} ui — DOM-колбэки и элементы
+ * @param {() => {timeModeId:string, difficultyId:string, daily:boolean, showThreats:boolean}} getSettings
+ * @param {object} tg
+ */
+export function createGame(ui, getSettings, tg) {
+  let pieces = [];
+  const engine = createMoveEngine(() => pieces);
+  const { inBoard, at, pieceMoves, threatensWhite, threatMap } = engine;
+
+  let selected = null;
+  let legal = { moves: [], caps: [] };
+  let lastMove = null;
+  let score = 0;
+  let running = false;
+  let turn = "w";
+  let busy = false;
+  let pendingClick = null;
+  let best = getBest();
+  let timeLeft = 90;
+  let timerId = null;
+  let helpPaused = false;
+  let gameStartedAt = 0;
+  let capturesCount = 0;
+  let scoreFromCaptures = 0;
+  let gainedPts = 0;
+  let lostPts = 0;
+  let lossesCount = 0;
+  let queensTaken = 0;
+  let rand = Math.random;
+  let cfg = DIFFICULTIES.normal;
+  let timeMode = TIME_MODES["90"];
+  let dailyMode = false;
+  let showThreats = false;
+  let lastTickSec = null;
+
+  function haptic(kind) {
+    if (!tg || !tg.HapticFeedback) return;
+    if (kind === "capture") tg.HapticFeedback.notificationOccurred("success");
+    else if (kind === "loss") tg.HapticFeedback.notificationOccurred("error");
+    else if (kind === "end") tg.HapticFeedback.notificationOccurred("warning");
+  }
+
+  function maybePromote(p) {
+    if (p.type === "p" && ((p.color === "w" && p.r === 0) || (p.color === "b" && p.r === 7))) {
+      p.type = "q";
+      p.justSpawned = false;
+      return true;
+    }
+    return false;
+  }
+
+  function randCell(taken) {
+    for (let i = 0; i < 200; i++) {
+      const r = Math.floor(rand() * 8), c = Math.floor(rand() * 8);
+      if (!taken.some(t => t.r === r && t.c === c)) return { r, c };
+    }
+    return { r: 0, c: 0 };
+  }
+
+  function updateHud() {
+    ui.setHud({
+      score,
+      timeLeft: timeMode.seconds == null ? "∞" : timeLeft,
+      timeDanger: timeMode.seconds != null && timeLeft <= 10,
+      wcount: pieces.filter(p => p.color === "w").length,
+      bcount: pieces.filter(p => p.color === "b").length,
+      best
+    });
+  }
+
+  function render() {
+    const threats = showThreats && running ? threatMap() : { threatened: new Set(), attackers: new Set() };
+    const boardEl = ui.boardEl;
+    boardEl.innerHTML = "";
+    for (let r = 0; r < 8; r++) {
+      for (let c = 0; c < 8; c++) {
+        const sq = document.createElement("div");
+        const key = r + "," + c;
+        sq.className = "sq " + ((r + c) % 2 ? "dark" : "light");
+        sq.dataset.r = r;
+        sq.dataset.c = c;
+        if (lastMove) {
+          if (lastMove.from.r === r && lastMove.from.c === c) sq.classList.add("lastfrom");
+          if (lastMove.to.r === r && lastMove.to.c === c) sq.classList.add("lastto");
+        }
+        if (selected && selected.r === r && selected.c === c) sq.classList.add("sel");
+        if (selected) {
+          if (legal.moves.some(m => m[0] === r && m[1] === c)) sq.classList.add("move");
+          if (legal.caps.some(m => m[0] === r && m[1] === c)) sq.classList.add("cap");
+        }
+        if (threats.threatened.has(key)) sq.classList.add("threat");
+        if (threats.attackers.has(key)) sq.classList.add("attacker");
+
+        const p = at(r, c);
+        if (p) {
+          sq.innerHTML = pieceSVG(p.color, p.type);
+          sq.title = (p.color === "w" ? "Белый " : "Чёрный ") + PIECE_NAMES[p.type];
+        }
+        sq.addEventListener("click", onSquareClick);
+        boardEl.appendChild(sq);
+      }
+    }
+  }
+
+  function setBusy(v) {
+    busy = v;
+    if (!busy && pendingClick && running) {
+      const { r, c } = pendingClick;
+      pendingClick = null;
+      handleSquare(r, c);
+    }
+  }
+
+  function onSquareClick(e) {
+    if (!running ||
+        ui.helpOpen() ||
+        ui.lbOpen() ||
+        ui.settingsOpen()) return;
+    const r = +e.currentTarget.dataset.r;
+    const c = +e.currentTarget.dataset.c;
+    if (busy) {
+      pendingClick = { r, c };
+      return;
+    }
+    handleSquare(r, c);
+  }
+
+  function handleSquare(r, c) {
+    const p = at(r, c);
+    if (selected) {
+      if (legal.caps.some(m => m[0] === r && m[1] === c)) {
+        doPlayerCapture(r, c);
+        return;
+      }
+      if (legal.moves.some(m => m[0] === r && m[1] === c)) {
+        const from = { r: selected.r, c: selected.c };
+        const mover = at(from.r, from.c);
+        lastMove = { from, to: { r, c } };
+        mover.r = r; mover.c = c;
+        selected = null;
+        legal = { moves: [], caps: [] };
+        turn = "b";
+        ui.setStatus(maybePromote(mover)
+          ? "Пешка дошла до края — теперь это ферзь! Ход чёрных…"
+          : "Ход чёрных…");
+        render();
+        updateHud();
+        setTimeout(aiMove, cfg.aiDelay);
+        return;
+      }
+    }
+    if (p && p.color === "w") {
+      selected = { r, c };
+      legal = pieceMoves(p);
+      render();
+    } else {
+      selected = null;
+      legal = { moves: [], caps: [] };
+      render();
+    }
+  }
+
+  function doPlayerCapture(r, c) {
+    const victim = at(r, c);
+    const pts = PIECE_POINTS[victim.type];
+    const from = { r: selected.r, c: selected.c };
+    const capturer = at(from.r, from.c);
+
+    score += pts;
+    scoreFromCaptures += pts;
+    capturesCount++;
+    gainedPts += pts;
+    if (victim.type === "q") queensTaken++;
+
+    pieces = pieces.filter(p => p !== victim);
+    spawnPiece("b");
+    haptic("capture");
+    audio.soundCapture();
+
+    lastMove = { from, to: { r, c } };
+    capturer.r = r; capturer.c = c;
+    selected = null;
+    legal = { moves: [], caps: [] };
+
+    const promoted = maybePromote(capturer);
+    ui.setStatus(
+      `Съел чёрного (${PIECE_NAMES[victim.type]}): <span class="value">+${pts}</span>` +
+      (promoted ? " — пешка стала ферзём!" : "")
+    );
+    turn = "b";
+    updateHud();
+    render();
+    if (running) setTimeout(aiMove, cfg.aiDelay);
+  }
+
+  function spawnPiece(color) {
+    const type = POOL[Math.floor(rand() * POOL.length)];
+    const forbid = type === "p" ? (color === "w" ? 7 : 0) : -1;
+    const empty = [];
+    for (let r = 0; r < 8; r++)
+      for (let c = 0; c < 8; c++)
+        if (!at(r, c) && r !== forbid) empty.push([r, c]);
+    if (!empty.length) return;
+    const [r, c] = empty[Math.floor(rand() * empty.length)];
+    const piece = { r, c, color, type, justSpawned: true };
+    maybePromote(piece);
+    pieces.push(piece);
+  }
+
+  function aiMove() {
+    if (!running) return;
+    setBusy(true);
+
+    const collectCaptures = (pool) => {
+      const caps = [];
+      for (const p of pool) {
+        const { caps: cc } = pieceMoves(p);
+        for (const [r, c] of cc) {
+          const t = at(r, c);
+          if (t && t.color === "w") caps.push({ p, r, c, victim: t });
+        }
+      }
+      return caps;
+    };
+    const collectMoves = (pool) => {
+      const mv = [];
+      for (const p of pool) {
+        const { moves } = pieceMoves(p);
+        for (const [r, c] of moves) mv.push({ p, r, c });
+      }
+      return mv;
+    };
+
+    let movable = pieces.filter(x => x.color === "b" && !x.justSpawned);
+    let captures = collectCaptures(movable);
+
+    if (!captures.length && !collectMoves(movable).length) {
+      movable = pieces.filter(x => x.color === "b");
+      captures = collectCaptures(movable);
+    }
+
+    if (captures.length) {
+      const maxValue = Math.max(...captures.map(x => PIECE_POINTS[x.victim.type]));
+      const top = captures.filter(x => PIECE_POINTS[x.victim.type] === maxValue);
+      const pick = top[Math.floor(Math.random() * top.length)];
+      aiCapture(pick);
+      return;
+    }
+
+    const allMoves = collectMoves(movable);
+    if (!allMoves.length) {
+      setBusy(false);
+      turn = "w";
+      ui.setStatus("Чёрные полностью заблокированы. Твой ход!");
+      return;
+    }
+
+    const aggressive = allMoves.filter(m => {
+      const snapshot = pieces.map(x => ({ ...x }));
+      const mover = snapshot.find(x => x.r === m.p.r && x.c === m.p.c);
+      mover.r = m.r; mover.c = m.c;
+      const saved = pieces;
+      pieces = snapshot;
+      const threat = threatensWhite(mover) !== null;
+      pieces = saved;
+      return threat;
+    });
+
+    let choice;
+    if (aggressive.length && Math.random() < cfg.aiAggro) {
+      choice = aggressive[Math.floor(Math.random() * aggressive.length)];
+    } else {
+      choice = allMoves[Math.floor(Math.random() * allMoves.length)];
+    }
+
+    const mover = at(choice.p.r, choice.p.c);
+    lastMove = { from: { r: mover.r, c: mover.c }, to: { r: choice.r, c: choice.c } };
+    mover.r = choice.r; mover.c = choice.c;
+    mover.justSpawned = false;
+    const promoted = maybePromote(mover);
+    setBusy(false);
+    turn = "w";
+    ui.setStatus(promoted
+      ? "Чёрная пешка прошла доску и стала ферзём. Осторожнее!"
+      : "Твой ход.");
+    render();
+    updateHud();
+  }
+
+  function aiCapture(pick) {
+    const victim = pick.victim;
+    const pts = PIECE_POINTS[victim.type];
+    const from = { r: pick.p.r, c: pick.p.c };
+
+    score -= pts;
+    lostPts += pts;
+    lossesCount++;
+    pieces = pieces.filter(p => p !== victim);
+    spawnPiece("w");
+    haptic("loss");
+    audio.soundLoss();
+
+    lastMove = { from, to: { r: victim.r, c: victim.c } };
+    pick.p.r = victim.r; pick.p.c = victim.c;
+    pick.p.justSpawned = false;
+    const promoted = maybePromote(pick.p);
+    setBusy(false);
+    turn = "w";
+
+    ui.setStatus(
+      `Чёрные забрали твоего (${PIECE_NAMES[victim.type]}): <span class="value neg">−${pts}</span>` +
+      (promoted ? " — и их пешка стала ферзём!" : "")
+    );
+    updateHud();
+    render();
+  }
+
+  function stopTimer() {
+    clearInterval(timerId);
+    timerId = null;
+  }
+
+  function startTimer() {
+    stopTimer();
+    lastTickSec = null;
+    if (timeMode.seconds == null) {
+      timeLeft = 0;
+      updateHud();
+      return;
+    }
+    timeLeft = timeMode.seconds;
+    updateHud();
+    timerId = setInterval(() => {
+      timeLeft--;
+      if (timeLeft <= 10 && timeLeft > 0 && timeLeft !== lastTickSec) {
+        lastTickSec = timeLeft;
+        audio.soundTick();
+      }
+      updateHud();
+      if (timeLeft <= 0) {
+        clearInterval(timerId);
+        endGame("⏰ Время вышло!");
+      }
+    }, 1000);
+  }
+
+  function newGame() {
+    const s = getSettings();
+    cfg = DIFFICULTIES[s.difficultyId] || DIFFICULTIES.normal;
+    timeMode = TIME_MODES[s.timeModeId] || TIME_MODES["90"];
+    dailyMode = !!s.daily;
+    showThreats = false;
+    pendingClick = null;
+
+    if (dailyMode) {
+      rand = mulberry32(dateSeed(todayISO() + "|ne-zevay"));
+      cfg = DIFFICULTIES.normal;
+      timeMode = TIME_MODES["90"];
+    } else {
+      rand = Math.random;
+    }
+
+    pieces = [];
+    const taken = [];
+    for (let i = 0; i < cfg.startWhite; i++) {
+      const cell = randCell(taken);
+      taken.push(cell);
+      pieces.push({
+        r: cell.r, c: cell.c, color: "w",
+        type: POOL[Math.floor(rand() * POOL.length)], justSpawned: false
+      });
+    }
+    for (let i = 0; i < cfg.startBlack - 1; i++) {
+      const cell = randCell(taken);
+      taken.push(cell);
+      pieces.push({
+        r: cell.r, c: cell.c, color: "b",
+        type: POOL[Math.floor(rand() * POOL.length)], justSpawned: false
+      });
+    }
+    for (const p of pieces) {
+      const bad = p.type === "p" && ((p.color === "w" && p.r === 7) || (p.color === "b" && p.r === 0));
+      if (bad) {
+        do { p.type = POOL[Math.floor(rand() * POOL.length)]; }
+        while (p.type === "p");
+      }
+    }
+    for (const p of pieces) maybePromote(p);
+
+    let placed = false;
+    for (let attempt = 0; attempt < 300 && !placed; attempt++) {
+      const cell = randCell(taken);
+      const type = POOL[Math.floor(rand() * POOL.length)];
+      const probe = { r: cell.r, c: cell.c, color: "b", type, justSpawned: false };
+      if (threatensWhite(probe)) {
+        pieces.push(probe);
+        placed = true;
+      }
+    }
+    if (!placed) {
+      const w = pieces.find(p => p.color === "w");
+      const spots = [[w.r + 1, w.c], [w.r - 1, w.c], [w.r, w.c + 1], [w.r, w.c - 1]];
+      const ok = spots.find(([r, c]) => inBoard(r, c) && !at(r, c));
+      if (ok) pieces.push({ r: ok[0], c: ok[1], color: "b", type: "q", justSpawned: false });
+    }
+
+    score = 0;
+    scoreFromCaptures = 0;
+    capturesCount = 0;
+    gainedPts = 0;
+    lostPts = 0;
+    lossesCount = 0;
+    queensTaken = 0;
+    gameStartedAt = Date.now();
+    selected = null;
+    lastMove = null;
+    running = true;
+    setBusy(false);
+    turn = "w";
+    ui.hideOverlay();
+    ui.setStatus(
+      dailyMode
+        ? "📅 Ежедневный челлендж! У всех одна стартовая позиция. Кто-то уже целится — найди угрозу!"
+        : "Кто-то из чёрных уже целится в твою фигуру. Найди угрозу!"
+    );
+    updateHud();
+    render();
+    flashThreatsBriefly();
+    startTimer();
+  }
+
+  function flashThreatsBriefly() {
+    showThreats = true;
+    render();
+    audio.soundHint();
+    setTimeout(() => {
+      if (!running) return;
+      showThreats = false;
+      render();
+    }, 1200);
+  }
+
+  function toggleThreatHint() {
+    if (!running) return;
+    showThreats = !showThreats;
+    if (showThreats) audio.soundHint();
+    render();
+    ui.setStatus(showThreats
+      ? "🔴 Под угрозой / 🟠 кто бьёт. Нажми «Угроза» ещё раз, чтобы скрыть."
+      : "Подсветка угроз скрыта.");
+  }
+
+  function endGame(reason) {
+    if (!running) return;
+    running = false;
+    stopTimer();
+    haptic("end");
+    audio.soundEnd();
+    best = Math.max(best, score);
+    setBest(best);
+
+    const streak = touchStreak();
+    pushHistory({
+      at: new Date().toISOString(),
+      score,
+      gained: gainedPts,
+      lost: lostPts,
+      mode: timeMode.id,
+      diff: cfg.id,
+      daily: dailyMode
+    });
+
+    if (dailyMode) setDailyBest(score);
+
+    const stats = getStats();
+    stats.gamesPlayed = (stats.gamesPlayed || 0) + 1;
+    stats.bestEver = Math.max(stats.bestEver || 0, score);
+    stats.queensTaken = (stats.queensTaken || 0) + queensTaken;
+    if (score >= 20 && lostPts === 0) stats.clean20 = true;
+    if (dailyMode) stats.dailyDone = true;
+    saveStats(stats);
+
+    const newly = evaluateAchievements({
+      gamesPlayed: stats.gamesPlayed,
+      bestEver: stats.bestEver,
+      queensTaken: stats.queensTaken,
+      clean20: stats.clean20,
+      dailyDone: stats.dailyDone,
+      shared: stats.shared,
+      streak: streak.count
+    });
+
+    ui.reportScore({
+      finalScore: score,
+      scoreFromCaptures,
+      score,
+      gameStartedAt
+    });
+
+    ui.showEnd({
+      reason: reason || "Игра окончена",
+      score,
+      best,
+      isRecord: score >= best && score > 0,
+      gained: gainedPts,
+      lost: lostPts,
+      captures: capturesCount,
+      losses: lossesCount,
+      streak: streak.count,
+      daily: dailyMode,
+      newAchievements: newly
+    });
+    updateHud();
+  }
+
+  function resetBoard() {
+    pieces = [];
+    selected = null;
+    lastMove = null;
+    score = 0;
+    running = false;
+    setBusy(false);
+    pendingClick = null;
+    stopTimer();
+    const s = getSettings();
+    timeMode = TIME_MODES[s.timeModeId] || TIME_MODES["90"];
+    timeLeft = timeMode.seconds == null ? 0 : timeMode.seconds;
+    ui.setStatus("Нажми «Старт», чтобы начать игру.");
+    updateHud();
+    render();
+  }
+
+  function pauseForModal() {
+    if (running && timerId) {
+      stopTimer();
+      helpPaused = true;
+    }
+  }
+
+  function resumeIfPaused() {
+    if (!helpPaused) return;
+    helpPaused = false;
+    if (!running || timeMode.seconds == null) return;
+    clearInterval(timerId);
+    timerId = setInterval(() => {
+      timeLeft--;
+      if (timeLeft <= 10 && timeLeft > 0 && timeLeft !== lastTickSec) {
+        lastTickSec = timeLeft;
+        audio.soundTick();
+      }
+      updateHud();
+      if (timeLeft <= 0) { clearInterval(timerId); endGame("⏰ Время вышло!"); }
+    }, 1000);
+  }
+
+  function getShareText() {
+    return `♞ Не зевай! Мой результат: ${score} очков` +
+      (dailyMode ? " (ежедневка)" : "") +
+      `. Рекорд: ${best}. Серия: ${getStreak().count || 0} дн.`;
+  }
+
+  function markShared() {
+    const stats = getStats();
+    stats.shared = true;
+    saveStats(stats);
+    evaluateAchievements({ shared: true, streak: getStreak().count });
+  }
+
+  // empty board first paint
+  render();
+  updateHud();
+
+  return {
+    newGame,
+    resetBoard,
+    toggleThreatHint,
+    pauseForModal,
+    resumeIfPaused,
+    endGame,
+    getShareText,
+    markShared,
+    getBest: () => best,
+    isRunning: () => running
+  };
+}
