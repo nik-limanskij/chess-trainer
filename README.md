@@ -12,11 +12,18 @@
 
 Сергей (Telegram `830703056`) всегда №1 во всех топах на клиенте.
 
+## Античит
+
+См. **[SECURITY.md](./SECURITY.md)** — карта атак читера и защиты.  
+Симулятор: `node tests/anticheat-sim.mjs`
+
 ## Для автора (обязательно)
 
 1. Supabase → SQL Editor → выполнить **`supabase/submit_score_guarded.sql`**  
-   Без этого день/неделя не заработают (общий топ останется на старом `players`).
-2. (Опционально) Edge Function `verify-initdata` + `TELEGRAM_BOT_TOKEN`, затем `EDGE_SCORE_URL` в `js/config.js`.
+   (сессии, RLS, день/неделя, голый `submit_score` с очками больше не пишет в топ).
+2. Задеплоить Edge Function `verify-initdata` + `TELEGRAM_BOT_TOKEN`, в `js/config.js` выставить:
+   `EDGE_SCORE_URL = SUPABASE_URL + "/functions/v1/verify-initdata"`.
+   Без Edge остаётся риск подмены `p_id` через прямой RPC `start_session`.
 
 ## Клиент
 
