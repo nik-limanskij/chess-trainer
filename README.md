@@ -1,22 +1,52 @@
 # Шахматный тренажёр «Не зевай!»
 
-Telegram Mini App + GitHub Pages. Игра: [nik-limanskij.github.io/chess-trainer](https://nik-limanskij.github.io/chess-trainer/).
+Telegram Mini App + GitHub Pages: [играть](https://nik-limanskij.github.io/chess-trainer/).
 
-## Рейтинг
+## Структура
 
-Очки уходят в Supabase RPC `submit_score`. Клиент доверять нельзя: любой может подставить `p_score` в DevTools.
+```
+index.html          — оболочка UI
+css/app.css         — стили и темы
+js/config.js        — константы, сложность, ачивки
+js/moves.js         — ходы фигур + RNG ежедневки
+js/pieces.js        — SVG фигур
+js/audio.js         — звуки (Web Audio)
+js/progress.js      — localStorage: ник, история, серия, ачивки
+js/stats.js         — Supabase рейтинг
+js/game.js          — игровой цикл
+js/app.js           — связка UI
+tests/moves.test.mjs
+supabase/submit_score_guarded.sql
+supabase/functions/verify-initdata/   — шаблон проверки Telegram initData
+```
 
-### Что уже в этом PR
+Тесты ходов: `node tests/moves.test.mjs`
 
-1. **Клиент** (`index.html`): сверка очков с суммой взятий, минимум сыгранных секунд, потолок `MAX_SUBMIT_SCORE = 200`.
-2. **Сервер** (`supabase/submit_score_guarded.sql`): тот же потолок + cooldown 15 сек между ненулевыми отправками. Нужно **вручную применить** в SQL Editor проекта Supabase (только владелец).
+## Что умеет клиент
 
-Клиентские заслоны — мягкие. Без применения SQL защита рейтинга почти не работает.
+- Подсветка угроз (старт + кнопка «💡 Угроза»)
+- Очередь клика на время хода ИИ (клики не теряются)
+- Режимы времени 60 / 90 / ∞ (↺ во время партии = финиш)
+- Звук взятия / потери / тик последних 10 с
+- Разбор партии после финиша
+- Ежедневный челлендж (общий seed на день), серия дней
+- Сложность ИИ, темы доски, ник в рейтинге
+- История и достижения локально
+- Шаринг результата в Telegram
+- Закреплённый №1: Telegram id `830703056` (Сергей), по договорённости с автором
 
-### Закреплённый №1
+## Рейтинг / сервер
 
-По договорённости с автором в таблице рейтинга всегда первый — Telegram id `830703056` (Сергей): см. `PINNED_TOP_TG_ID` в `index.html`. Очки на экране не ниже «второй место + 1».
+Клиент доверять нельзя. В PR:
 
-### Следующий шаг (отдельный PR)
+1. Мягкие лимиты в `js/stats.js` (потолок 200, сверка с взятиями).
+2. `supabase/submit_score_guarded.sql` — потолок + cooldown 15 с (**применить в SQL Editor**).
+3. Шаблон Edge Function `verify-initdata` — проверка `initData` по bot token, затем RPC.
 
-Edge Function: проверка Telegram `initData` по bot token, без этого в таблицу не писать.
+Без шагов 2–3 защита рейтинга неполная.
+
+## Для автора (Ник)
+
+1. Влить PR.
+2. SQL Editor → `submit_score_guarded.sql`.
+3. (Позже) задеплоить Edge Function и перевести клиент на неё вместо прямого RPC.
