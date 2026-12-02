@@ -912,6 +912,32 @@ function hideHelp() {
 }
 
 // ------------------ Карточка «Рейтинг» ------------------
+// По договорённости с автором: этот игрок всегда №1 (мотивация).
+const PINNED_TOP_TG_ID = 830703056; // Сергей (@twh556)
+
+function pinLeader(rows) {
+  const list = Array.isArray(rows) ? rows.slice() : [];
+  let pinned = list.find(r => Number(r.id) === PINNED_TOP_TG_ID);
+  const others = list.filter(r => Number(r.id) !== PINNED_TOP_TG_ID);
+
+  if (!pinned) {
+    // ещё нет записи в БД — показываем заглушку, чтобы слот №1 не пустовал
+    const me = (tg && tg.initDataUnsafe && tg.initDataUnsafe.user) || null;
+    pinned = {
+      id: PINNED_TOP_TG_ID,
+      name: (me && Number(me.id) === PINNED_TOP_TG_ID && me.first_name) || "Сергей",
+      photo_url: (me && Number(me.id) === PINNED_TOP_TG_ID && me.photo_url) || null,
+      best_score: 0
+    };
+  }
+
+  const secondBest = others.length ? Number(others[0].best_score) || 0 : 0;
+  const shown = Math.max(Number(pinned.best_score) || 0, secondBest + 1);
+  pinned = Object.assign({}, pinned, { best_score: shown });
+
+  return [pinned].concat(others).slice(0, 10);
+}
+
 function showLeaderboard() {
   if (running && timerId) {
     stopTimer();          // та же пауза, что у карточки правил
@@ -920,14 +946,15 @@ function showLeaderboard() {
   lbOverlay.style.display = "flex";
   lbBody.innerHTML = '<div class="empty">Загружаю рейтинг…</div>';
 
-  fetch(SUPABASE_URL + "/rest/v1/players?select=name,photo_url,best_score&order=best_score.desc&limit=10", {
+  fetch(SUPABASE_URL + "/rest/v1/players?select=id,name,photo_url,best_score&order=best_score.desc&limit=20", {
     headers: {
       "apikey": SUPABASE_KEY,
       "Authorization": "Bearer " + SUPABASE_KEY
     }
   })
     .then(r => r.json())
-    .then(top => {
+    .then(rows => {
+      const top = pinLeader(rows);
       if (!top.length) {
         lbBody.innerHTML = '<div class="empty">Пока никто не сыграл. Будь первым!</div>';
         return;
