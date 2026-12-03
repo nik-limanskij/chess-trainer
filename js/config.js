@@ -3,7 +3,7 @@
 export const SUPABASE_URL = "https://epxobiceummsnfefnnje.supabase.co";
 export const SUPABASE_KEY = "sb_publishable_6281sJx0pB6U2KjOt1_6ug_-aK45psj";
 /** Если задеплоена Edge Function — клиент шлёт сюда initData. Пусто = прямой RPC. */
-export const EDGE_SCORE_URL = ""; // например: SUPABASE_URL + "/functions/v1/verify-initdata"
+export const EDGE_SCORE_URL = "epxobiceummsnfefnnje.supabase.co/functions/v1/verify-initdata";
 
 export const MAX_SUBMIT_SCORE = 150;
 export const MIN_PLAYED_SEC_FOR_SCORE = 8;
