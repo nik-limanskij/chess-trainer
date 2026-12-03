@@ -11,6 +11,7 @@ create table if not exists public.players (
 );
 
 alter table public.players add column if not exists last_submit_at timestamptz;
+alter table public.players add column if not exists updated_at timestamptz default now();
 
 create table if not exists public.game_scores (
   id bigserial primary key,
