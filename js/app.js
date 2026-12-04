@@ -226,23 +226,6 @@ document.getElementById("contactBtn").addEventListener("click", () => {
   else window.open(AUTHOR_LINK, "_blank");
 });
 
-document.getElementById("addMenuBtn").addEventListener("click", () => {
-  try {
-    if (tg && tg.addToHomeScreen) tg.addToHomeScreen();
-    else if (tg && tg.showPopup) {
-      tg.showPopup({
-        title: "В меню Telegram",
-        message: "Открой мини-приложение из бота → ⋯ → «Добавить в меню» / Home Screen.",
-        buttons: [{ type: "close" }]
-      });
-    } else {
-      ui.setStatus("В Telegram: ⋯ → Добавить на главный экран / в меню.");
-    }
-  } catch (_) {
-    ui.setStatus("Добавь приложение через меню бота в Telegram.");
-  }
-});
-
 document.getElementById("shareBtn").addEventListener("click", async () => {
   const text = game.getShareText();
   try {
