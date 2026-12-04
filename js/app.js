@@ -151,11 +151,18 @@ function closeModal(el) {
   game.resumeIfPaused();
 }
 
+function goHome() {
+  overlay.style.display = "none";
+  game.resetBoard();
+}
+
 document.getElementById("startBtn").addEventListener("click", () => game.newGame());
 document.getElementById("againBtn").addEventListener("click", () => game.newGame());
+document.getElementById("menuBtn").addEventListener("click", goHome);
+overlay.addEventListener("click", e => { if (e.target === overlay) goHome(); });
 document.getElementById("resetBtn").addEventListener("click", () => {
   if (game.isRunning()) game.endGame("🏁 Партия остановлена");
-  else game.resetBoard();
+  else goHome();
 });
 document.getElementById("hintBtn").addEventListener("click", () => game.toggleThreatHint());
 document.getElementById("pauseBtn").addEventListener("click", () => game.togglePause());
