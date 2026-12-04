@@ -385,7 +385,9 @@ const st = getStreak();
 document.getElementById("streakLine").textContent = st.count ? `🔥 Серия: ${st.count} дн.` : "";
 
 if ("serviceWorker" in navigator) {
-  navigator.serviceWorker.register("./sw.js").catch(() => {});
+  navigator.serviceWorker.register("./sw.js?v=5").then(reg => {
+    reg.update().catch(() => {});
+  }).catch(() => {});
 }
 
 if (!hasSeenTutorial()) openModal(helpOverlay);
