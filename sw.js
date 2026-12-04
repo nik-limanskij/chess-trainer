@@ -1,5 +1,5 @@
 /* Офлайн-заглушка: кэш оболочки. Без сети — хотя бы UI. */
-const CACHE = "ne-zevay-v2";
+const CACHE = "ne-zevay-v3";
 const ASSETS = [
   "./",
   "./index.html",
@@ -12,6 +12,7 @@ const ASSETS = [
   "./js/audio.js",
   "./js/progress.js",
   "./js/stats.js",
+  "./js/anticheat.js",
   "./manifest.webmanifest"
 ];
 
@@ -30,6 +31,21 @@ self.addEventListener("activate", (e) => {
 self.addEventListener("fetch", (e) => {
   const url = new URL(e.request.url);
   if (url.origin !== self.location.origin) return;
+  // HTML/JS — сначала сеть, чтобы правки UI доезжали в Telegram
+  const networkFirst = e.request.mode === "navigate" ||
+    url.pathname.endsWith(".html") ||
+    url.pathname.endsWith(".js") ||
+    url.pathname.endsWith("/");
+  if (networkFirst) {
+    e.respondWith(
+      fetch(e.request).then((res) => {
+        const copy = res.clone();
+        caches.open(CACHE).then((c) => c.put(e.request, copy));
+        return res;
+      }).catch(() => caches.match(e.request).then((hit) => hit || caches.match("./index.html")))
+    );
+    return;
+  }
   e.respondWith(
     caches.match(e.request).then((hit) =>
       hit ||
@@ -37,7 +53,7 @@ self.addEventListener("fetch", (e) => {
         const copy = res.clone();
         caches.open(CACHE).then((c) => c.put(e.request, copy));
         return res;
-      }).catch(() => caches.match("./index.html"))
+      })
     )
   );
 });
