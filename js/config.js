@@ -10,7 +10,6 @@ export const EDGE_SCORE_URL = "";
 
 export const MAX_SUBMIT_SCORE = 150;
 export const MIN_PLAYED_SEC_FOR_SCORE = 8;
-export const PINNED_TOP_TG_ID = 830703056; // Сергей — всегда №1
 export const NICK_COOLDOWN_DAYS = 7;
 
 export const PIECE_POINTS = { q: 9, r: 5, b: 3, n: 3, p: 1 };

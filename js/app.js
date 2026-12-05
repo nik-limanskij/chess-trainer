@@ -1,6 +1,6 @@
 import {
   TIME_MODES, DIFFICULTIES, THEMES, TRAININGS, LB_PERIODS, ACHIEVEMENTS,
-  AUTHOR_LINK, APP_URL, PINNED_TOP_TG_ID
+  AUTHOR_LINK, APP_URL
 } from "./config.js";
 import { createGame } from "./game.js";
 import { reportInstall, reportScore, pinLeader, fetchLeaderboard, fetchMyRank } from "./stats.js";
@@ -295,7 +295,7 @@ async function showLeaderboard(period) {
   }
 
   const rows = Array.isArray(raw) ? raw : [];
-  const top = pinLeader(rows, tg, p);
+  const top = pinLeader(rows);
   if (!top.length) {
     lbBody.innerHTML = '<div class="empty">Пока никто не сыграл. Будь первым!</div>';
   } else {
@@ -307,7 +307,7 @@ async function showLeaderboard(period) {
       const av = row.photo_url
         ? `<img class="avatar" src="${row.photo_url}" alt="">`
         : `<span class="avatar letter">${((row.name || "?")[0] || "?").toUpperCase()}</span>`;
-      html += `<tr class="${me || Number(row.id) === PINNED_TOP_TG_ID ? "me" : ""}"><td class="num">${medal}</td>` +
+      html += `<tr class="${me ? "me" : ""}"><td class="num">${medal}</td>` +
         `<td>${av} ${row.name || "Игрок"}</td><td class="pts">${row.best_score}</td></tr>`;
     });
     html += "</table>";
@@ -315,9 +315,7 @@ async function showLeaderboard(period) {
   }
 
   const rank = await fetchMyRank(tg, p);
-  if (rank && rank.pinned) {
-    lbRank.textContent = "Ты №1 (закреплено) · " + meta.label;
-  } else if (rank && rank.rank) {
+  if (rank && rank.rank) {
     lbRank.textContent = `Ты №${rank.rank}` + (rank.total ? ` из ${rank.total}` : "") +
       (rank.best_score != null ? ` · лучший: ${rank.best_score}` : "");
   } else if (tg && tg.initDataUnsafe && tg.initDataUnsafe.user) {
@@ -394,7 +392,7 @@ const st = getStreak();
 document.getElementById("streakLine").textContent = st.count ? `🔥 Серия: ${st.count} дн.` : "";
 
 if ("serviceWorker" in navigator) {
-  navigator.serviceWorker.register("./sw.js?v=8").then(reg => {
+  navigator.serviceWorker.register("./sw.js?v=9").then(reg => {
     reg.update().catch(() => {});
   }).catch(() => {});
 }
