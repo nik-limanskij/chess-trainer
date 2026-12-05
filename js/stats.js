@@ -1,6 +1,6 @@
 import {
   SUPABASE_URL, SUPABASE_KEY, EDGE_SCORE_URL,
-  MAX_SUBMIT_SCORE, MIN_PLAYED_SEC_FOR_SCORE, PINNED_TOP_TG_ID
+  MAX_SUBMIT_SCORE, MIN_PLAYED_SEC_FOR_SCORE
 } from "./config.js";
 import { getNick, saveSessionLog } from "./progress.js";
 import { sanitizeName, validateFinish } from "./anticheat.js";
@@ -227,30 +227,8 @@ export async function reportScore(tg, opts) {
   });
 }
 
-/** Закреп №1 только в общем топе; день/неделя — как на сервере. */
-export function pinLeader(rows, tg, period) {
-  const list = Array.isArray(rows) ? rows.slice() : [];
-  if (period && period !== "all") return list.slice(0, 10);
-
-  let pinned = list.find(r => Number(r.id) === PINNED_TOP_TG_ID);
-  const others = list.filter(r => Number(r.id) !== PINNED_TOP_TG_ID);
-
-  if (!pinned) {
-    const me = (tg && tg.initDataUnsafe && tg.initDataUnsafe.user) || null;
-    pinned = {
-      id: PINNED_TOP_TG_ID,
-      name: (me && Number(me.id) === PINNED_TOP_TG_ID && (getNick() || me.first_name)) || "Сергей",
-      photo_url: (me && Number(me.id) === PINNED_TOP_TG_ID && me.photo_url) || null,
-      best_score: 0
-    };
-  } else if (Number(pinned.id) === PINNED_TOP_TG_ID && getNick()) {
-    pinned = Object.assign({}, pinned, { name: getNick() });
-  }
-
-  const secondBest = others.length ? Number(others[0].best_score) || 0 : 0;
-  const shown = Math.max(Number(pinned.best_score) || 0, secondBest + 1);
-  pinned = Object.assign({}, pinned, { best_score: shown });
-  return [pinned].concat(others).slice(0, 10);
+export function pinLeader(rows) {
+  return (Array.isArray(rows) ? rows : []).slice(0, 10);
 }
 
 async function fetchLeaderboardRpc(period) {
@@ -289,9 +267,6 @@ export async function fetchLeaderboard(period) {
 export async function fetchMyRank(tg, period) {
   if (!tg || !tg.initDataUnsafe || !tg.initDataUnsafe.user) return null;
   const id = tg.initDataUnsafe.user.id;
-  if (Number(id) === PINNED_TOP_TG_ID) {
-    return { rank: 1, total: null, best_score: null, pinned: true };
-  }
   try {
     const r = await fetch(SUPABASE_URL + "/rest/v1/rpc/my_rank", {
       method: "POST",
