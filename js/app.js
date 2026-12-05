@@ -339,7 +339,16 @@ function renderProgress() {
   else {
     h += '<ul class="hist">';
     hist.slice(0, 12).forEach(e => {
-      const d = (e.at || "").slice(0, 16).replace("T", " ");
+      let d = "—";
+      if (e.at) {
+        const dt = new Date(e.at);
+        d = Number.isNaN(dt.getTime())
+          ? String(e.at).slice(0, 16).replace("T", " ")
+          : dt.toLocaleString(undefined, {
+              year: "numeric", month: "2-digit", day: "2-digit",
+              hour: "2-digit", minute: "2-digit"
+            });
+      }
       h += `<li>${d}: <b>${e.score}</b> (+${e.gained}/−${e.lost}) ${e.daily ? "📅" : ""} ${e.diff || ""} ${e.training || ""}</li>`;
     });
     h += "</ul>";
@@ -385,7 +394,7 @@ const st = getStreak();
 document.getElementById("streakLine").textContent = st.count ? `🔥 Серия: ${st.count} дн.` : "";
 
 if ("serviceWorker" in navigator) {
-  navigator.serviceWorker.register("./sw.js?v=5").then(reg => {
+  navigator.serviceWorker.register("./sw.js?v=6").then(reg => {
     reg.update().catch(() => {});
   }).catch(() => {});
 }
