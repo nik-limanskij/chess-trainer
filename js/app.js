@@ -316,7 +316,7 @@ async function showLeaderboard(period) {
 
   const rank = await fetchMyRank(tg, p);
   if (rank && rank.excluded) {
-    lbRank.textContent = "Ты вне рейтинга · " + meta.label;
+    lbRank.textContent = "";
   } else if (rank && rank.rank) {
     lbRank.textContent = `Ты №${rank.rank}` + (rank.total ? ` из ${rank.total}` : "") +
       (rank.best_score != null ? ` · лучший: ${rank.best_score}` : "");
@@ -394,7 +394,7 @@ const st = getStreak();
 document.getElementById("streakLine").textContent = st.count ? `🔥 Серия: ${st.count} дн.` : "";
 
 if ("serviceWorker" in navigator) {
-  navigator.serviceWorker.register("./sw.js?v=10").then(reg => {
+  navigator.serviceWorker.register("./sw.js?v=11").then(reg => {
     reg.update().catch(() => {});
   }).catch(() => {});
 }
