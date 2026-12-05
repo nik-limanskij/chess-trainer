@@ -118,23 +118,27 @@ export async function sendStats(p_id, p_name, p_photo, p_score, tg, session) {
 
   try {
     if (EDGE_SCORE_URL && tg && tg.initData) {
-      await fetch(EDGE_SCORE_URL, {
-        method: "POST",
-        headers: headers(),
-        body: JSON.stringify({
-          initData: tg.initData,
-          score,
-          name,
-          photo: p_photo || null,
-          sessionToken: activeSessionToken,
-          session: session || null,
-          captures: meta.captures,
-          movesCount: meta.movesCount
-        }),
-        keepalive: true
-      });
-      activeSessionToken = null;
-      return;
+      try {
+        const r = await fetch(EDGE_SCORE_URL, {
+          method: "POST",
+          headers: headers(),
+          body: JSON.stringify({
+            initData: tg.initData,
+            score,
+            name,
+            photo: p_photo || null,
+            sessionToken: activeSessionToken,
+            session: session || null,
+            captures: meta.captures,
+            movesCount: meta.movesCount
+          }),
+          keepalive: true
+        });
+        if (r.ok) {
+          activeSessionToken = null;
+          return;
+        }
+      } catch (_) { /* fall through to RPC */ }
     }
 
     if (score > 0 && activeSessionToken) {
