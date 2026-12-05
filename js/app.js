@@ -127,7 +127,7 @@ const ui = {
     replayBtn.style.display = data.canReplay ? "block" : "none";
     overlay.style.display = "flex";
   },
-  reportScore(opts) { reportScore(tg, opts); }
+  reportScore(opts) { return reportScore(tg, opts); }
 };
 
 function getSettings() {
@@ -295,7 +295,7 @@ async function showLeaderboard(period) {
   }
 
   const rows = Array.isArray(raw) ? raw : [];
-  const top = pinLeader(rows, tg);
+  const top = pinLeader(rows, tg, p);
   if (!top.length) {
     lbBody.innerHTML = '<div class="empty">Пока никто не сыграл. Будь первым!</div>';
   } else {
@@ -394,7 +394,7 @@ const st = getStreak();
 document.getElementById("streakLine").textContent = st.count ? `🔥 Серия: ${st.count} дн.` : "";
 
 if ("serviceWorker" in navigator) {
-  navigator.serviceWorker.register("./sw.js?v=7").then(reg => {
+  navigator.serviceWorker.register("./sw.js?v=8").then(reg => {
     reg.update().catch(() => {});
   }).catch(() => {});
 }

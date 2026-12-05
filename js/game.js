@@ -33,6 +33,7 @@ export function createGame(ui, getSettings, tg) {
   let helpPaused = false;
   let userPaused = false;
   let gameStartedAt = 0;
+  let sessionPromise = null;
   let capturesCount = 0;
   let scoreFromCaptures = 0;
   let gainedPts = 0;
@@ -652,7 +653,7 @@ export function createGame(ui, getSettings, tg) {
     if (ui.setUndoState) ui.setUndoState(undosLeft);
 
     // серверная сессия (античит): токен + started_at на стороне БД
-    startGameSession(tg);
+    sessionPromise = startGameSession(tg);
 
     if (dailyMode) {
       rand = mulberry32(dateSeed(todayISO() + "|ne-zevay"));
@@ -801,17 +802,6 @@ export function createGame(ui, getSettings, tg) {
       streak: streak.count
     });
 
-    ui.reportScore({
-      finalScore: score,
-      scoreFromCaptures,
-      score,
-      gameStartedAt,
-      moveLog: moveLog.slice(),
-      capturesCount,
-      gained: gainedPts,
-      lost: lostPts
-    });
-
     pushFrame("финиш");
     ui.showEnd({
       reason: reason || "Игра окончена",
@@ -827,6 +817,23 @@ export function createGame(ui, getSettings, tg) {
       newAchievements: newly,
       canReplay: replayFrames.length > 1
     });
+
+    // После UI — отправка в топ (ждём токен сессии)
+    Promise.resolve(ui.reportScore({
+      finalScore: score,
+      scoreFromCaptures,
+      score,
+      gameStartedAt,
+      moveLog: moveLog.slice(),
+      capturesCount,
+      gained: gainedPts,
+      lost: lostPts,
+      waitSession: sessionPromise
+    })).then(res => {
+      if (score > 0 && res && res.ok === false) {
+        ui.setStatus("Результат на устройстве сохранён, в онлайн-топ не ушёл. Сыграй ещё раз через 20 сек.");
+      }
+    }).catch(() => {});
     updateHud();
   }
 

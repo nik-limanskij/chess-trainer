@@ -113,7 +113,11 @@ export async function sendStats(p_id, p_name, p_photo, p_score, tg, session) {
       : (session && session.moves
         ? session.moves.filter(m => m.kind === "capture").length
         : 0),
-    movesCount: session && session.moves ? session.moves.length : 0
+    movesCount: session && session.movesCount != null
+      ? session.movesCount
+      : (session && session.moves
+        ? session.moves.filter(m => m.kind === "capture" || m.kind === "move").length
+        : 0)
   };
 
   try {
@@ -123,6 +127,7 @@ export async function sendStats(p_id, p_name, p_photo, p_score, tg, session) {
           method: "POST",
           headers: headers(),
           body: JSON.stringify({
+            action: "finish",
             initData: tg.initData,
             score,
             name,
@@ -134,21 +139,29 @@ export async function sendStats(p_id, p_name, p_photo, p_score, tg, session) {
           }),
           keepalive: true
         });
-        if (r.ok) {
+        let data = null;
+        try { data = await r.json(); } catch (_) { data = null; }
+        // Edge часто отвечает HTTP 200 даже когда finish_session вернул ok:false и сжёг токен
+        const edgeOk = r.ok && data && data.ok !== false &&
+          (score === 0 || !data.result || data.result.ok !== false);
+        if (edgeOk) {
           activeSessionToken = null;
-          return;
+          return { ok: true, via: "edge" };
         }
       } catch (_) { /* fall through to RPC */ }
     }
 
     if (score > 0 && activeSessionToken) {
-      await finishViaSession(p_id, name, p_photo, score, meta);
-      return;
+      const res = await finishViaSession(p_id, name, p_photo, score, meta);
+      return res && res.ok !== false ? { ok: true, via: "session", res } : { ok: false, res };
     }
 
-    // install (0) или SQL сессий ещё нет
+    // install (0) или SQL сессий ещё нет / нет токена
     await legacySubmit(p_id, name, p_photo, score);
-  } catch (_) { /* ignore */ }
+    return { ok: score === 0, via: "legacy" };
+  } catch (e) {
+    return { ok: false, error: String(e && e.message || e) };
+  }
 }
 
 export function reportInstall(tg) {
@@ -158,10 +171,9 @@ export function reportInstall(tg) {
   setTimeout(() => sendStats(u.id, name, u.photo_url, 0, tg, null), 300);
 }
 
-export function reportScore(tg, opts) {
-  // Без живого Telegram WebApp ненулевой score не отправляем (анти локальный forge)
-  if (!tg || !tg.initDataUnsafe || !tg.initDataUnsafe.user) return;
-  if (!tg.initData && (Number(opts.finalScore) || 0) > 0) return;
+export async function reportScore(tg, opts) {
+  // Без Telegram-пользователя ненулевой score не отправляем
+  if (!tg || !tg.initDataUnsafe || !tg.initDataUnsafe.user) return { ok: false, error: "no_tg" };
 
   const u = tg.initDataUnsafe.user;
   let s = Number(opts.finalScore) || 0;
@@ -176,17 +188,18 @@ export function reportScore(tg, opts) {
   const capturesCount = opts.capturesCount != null
     ? opts.capturesCount
     : moves.filter(m => m.kind === "capture").length;
+  const movesCount = moves.filter(m => m.kind === "capture" || m.kind === "move").length;
 
   const checked = validateFinish({
     elapsedSec: playedSec,
     score: s,
     captures: capturesCount,
-    movesCount: moves.filter(m => m.kind === "capture" || m.kind === "move").length
+    movesCount
   });
-  if (!checked.ok) return;
+  if (!checked.ok) return { ok: false, error: checked.error || "validate" };
   s = checked.score;
   if (s > MAX_SUBMIT_SCORE) s = MAX_SUBMIT_SCORE;
-  if (s > 0 && playedSec < MIN_PLAYED_SEC_FOR_SCORE) return;
+  if (s > 0 && playedSec < MIN_PLAYED_SEC_FOR_SCORE) return { ok: false, error: "too_fast_client" };
 
   const name = getNick() || u.first_name;
   const session = {
@@ -197,14 +210,28 @@ export function reportScore(tg, opts) {
     gained: opts.gained,
     lost: opts.lost,
     score: s,
-    capturesCount
+    capturesCount,
+    movesCount
   };
   saveSessionLog(session);
-  sendStats(u.id, name, u.photo_url, s, tg, session);
+
+  // Дождаться старта сессии, если ещё летит
+  if (opts.waitSession && typeof opts.waitSession.then === "function") {
+    try { await opts.waitSession; } catch (_) { /* ignore */ }
+  }
+
+  return sendStats(u.id, name, u.photo_url, s, tg, {
+    ...session,
+    capturesCount,
+    movesCount: session.movesCount
+  });
 }
 
-export function pinLeader(rows, tg) {
+/** Закреп №1 только в общем топе; день/неделя — как на сервере. */
+export function pinLeader(rows, tg, period) {
   const list = Array.isArray(rows) ? rows.slice() : [];
+  if (period && period !== "all") return list.slice(0, 10);
+
   let pinned = list.find(r => Number(r.id) === PINNED_TOP_TG_ID);
   const others = list.filter(r => Number(r.id) !== PINNED_TOP_TG_ID);
 
