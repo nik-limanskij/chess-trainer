@@ -11,6 +11,8 @@ export const EDGE_SCORE_URL = "";
 export const MAX_SUBMIT_SCORE = 150;
 export const MIN_PLAYED_SEC_FOR_SCORE = 8;
 export const NICK_COOLDOWN_DAYS = 7;
+/** Аккаунты вне рейтинга (играют, но в топ не пишутся и не показываются). */
+export const EXCLUDED_FROM_LB_TG_IDS = [830703056]; // Сергей
 
 export const PIECE_POINTS = { q: 9, r: 5, b: 3, n: 3, p: 1 };
 export const PIECE_NAMES = { q: "ферзь", r: "ладья", b: "слон", n: "конь", p: "пешка" };

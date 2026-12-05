@@ -1,7 +1,11 @@
 import {
   SUPABASE_URL, SUPABASE_KEY, EDGE_SCORE_URL,
-  MAX_SUBMIT_SCORE, MIN_PLAYED_SEC_FOR_SCORE
+  MAX_SUBMIT_SCORE, MIN_PLAYED_SEC_FOR_SCORE, EXCLUDED_FROM_LB_TG_IDS
 } from "./config.js";
+
+function isExcludedFromLb(id) {
+  return EXCLUDED_FROM_LB_TG_IDS.some(x => Number(x) === Number(id));
+}
 import { getNick, saveSessionLog } from "./progress.js";
 import { sanitizeName, validateFinish } from "./anticheat.js";
 
@@ -215,6 +219,11 @@ export async function reportScore(tg, opts) {
   };
   saveSessionLog(session);
 
+  // Вне рейтинга: локальный прогресс есть, на сервер очки не шлём
+  if (isExcludedFromLb(u.id)) {
+    return { ok: true, via: "excluded" };
+  }
+
   // Дождаться старта сессии, если ещё летит
   if (opts.waitSession && typeof opts.waitSession.then === "function") {
     try { await opts.waitSession; } catch (_) { /* ignore */ }
@@ -228,7 +237,9 @@ export async function reportScore(tg, opts) {
 }
 
 export function pinLeader(rows) {
-  return (Array.isArray(rows) ? rows : []).slice(0, 10);
+  return (Array.isArray(rows) ? rows : [])
+    .filter(r => !isExcludedFromLb(r.id))
+    .slice(0, 10);
 }
 
 async function fetchLeaderboardRpc(period) {
@@ -267,6 +278,7 @@ export async function fetchLeaderboard(period) {
 export async function fetchMyRank(tg, period) {
   if (!tg || !tg.initDataUnsafe || !tg.initDataUnsafe.user) return null;
   const id = tg.initDataUnsafe.user.id;
+  if (isExcludedFromLb(id)) return { excluded: true };
   try {
     const r = await fetch(SUPABASE_URL + "/rest/v1/rpc/my_rank", {
       method: "POST",
