@@ -1,5 +1,5 @@
 /* Офлайн-заглушка: кэш оболочки. Без сети — хотя бы UI. */
-const CACHE = "ne-zevay-v9";
+const CACHE = "ne-zevay-v10";
 const ASSETS = [
   "./",
   "./index.html",

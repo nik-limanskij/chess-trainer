@@ -166,6 +166,14 @@ begin
   -- физика: не больше суммы ферзей за каждое взятие; velocity ≤ 5 очков/сек
   v_score := least(v_score, v_max, v_caps * 9, v_elapsed * 5);
 
+  -- аккаунт вне рейтинга (Сергей): сессию закрываем, в топ не пишем
+  if v_sess.player_id = 830703056 then
+    update public.game_sessions
+    set finished_at = now(), score = 0, captures = v_caps, moves_count = v_moves
+    where token = p_token;
+    return jsonb_build_object('ok', true, 'score', 0, 'excluded', true, 'elapsed', v_elapsed);
+  end if;
+
   select last_submit_at into v_last from public.players where id = v_sess.player_id;
   if v_last is not null and v_last > now() - v_cooldown then
     update public.game_sessions set finished_at = now(), score = 0 where token = p_token;
@@ -251,6 +259,7 @@ begin
       select p.id, p.name, p.photo_url, p.best_score
       from public.players p
       where p.best_score > 0
+        and p.id <> 830703056
       order by p.best_score desc, p.updated_at asc
       limit v_limit;
   else
@@ -260,6 +269,7 @@ begin
         select gs.player_id, max(gs.score)::integer as best_score
         from public.game_scores gs
         where gs.created_at >= v_start
+          and gs.player_id <> 830703056
         group by gs.player_id
       ) s
       join public.players p on p.id = s.player_id
@@ -278,6 +288,10 @@ as $$
 declare
   v_start timestamptz := public.msk_period_start(p_period);
 begin
+  if p_id = 830703056 then
+    return;
+  end if;
+
   if v_start is null then
     return query
     with ranked as (
@@ -286,6 +300,7 @@ begin
              count(*) over () as t
       from public.players pl
       where pl.best_score > 0
+        and pl.id <> 830703056
     )
     select r.r::integer, r.t::integer, r.best_score
     from ranked r where r.id = p_id;
@@ -295,6 +310,7 @@ begin
       select gs.player_id as id, max(gs.score)::integer as best_score
       from public.game_scores gs
       where gs.created_at >= v_start
+        and gs.player_id <> 830703056
       group by gs.player_id
     ), ranked as (
       select s.id, s.best_score,
