@@ -3,8 +3,10 @@
 export const SUPABASE_URL = "https://epxobiceummsnfefnnje.supabase.co";
 export const SUPABASE_KEY = "sb_publishable_6281sJx0pB6U2KjOt1_6ug_-aK45psj";
 /** Если задеплоена Edge Function — клиент шлёт сюда initData. Пусто = прямой RPC. */
-// Полный https URL. Пусто = только RPC. Битый URL без схемы ломал отправку очков в Telegram.
-export const EDGE_SCORE_URL = "https://epxobiceummsnfefnnje.supabase.co/functions/v1/verify-initdata";
+// Пусто = прямой start_session/finish_session (надёжно для топов день/неделя).
+// Edge включать только когда TELEGRAM_BOT_TOKEN проверен: полный https URL
+// SUPABASE_URL + "/functions/v1/verify-initdata"
+export const EDGE_SCORE_URL = "";
 
 export const MAX_SUBMIT_SCORE = 150;
 export const MIN_PLAYED_SEC_FOR_SCORE = 8;
