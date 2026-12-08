@@ -828,10 +828,20 @@ export function createGame(ui, getSettings, tg) {
       capturesCount,
       gained: gainedPts,
       lost: lostPts,
+      difficulty: cfg.id,
       waitSession: sessionPromise
     })).then(res => {
-      if (score > 0 && res && res.ok === false) {
-        ui.setStatus("Результат на устройстве сохранён, в онлайн-топ не ушёл. Сыграй ещё раз через 20 сек.");
+      if (score <= 0) {
+        ui.setStatus("В онлайн-топ идут партии с итогом больше 0. Локальный прогресс сохранён.");
+      } else if (res && res.ok === false) {
+        const why = res.error || (res.res && res.res.error) || "";
+        ui.setStatus(
+          why === "cooldown"
+            ? "Слишком быстро после прошлой записи в топ — подожди несколько секунд."
+            : why === "no_token"
+              ? "Не удалось связаться с рейтингом. Проверь интернет и сыграй ещё раз."
+              : "Результат на устройстве сохранён, в онлайн-топ не ушёл. Попробуй ещё раз."
+        );
       }
     }).catch(() => {});
     updateHud();

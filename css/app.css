@@ -12,18 +12,22 @@ body {
   background: var(--bg);
   color: #e8e6e3;
   min-height: 100vh;
+  min-height: 100dvh;
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
-  padding: 16px;
-  padding-top: calc(16px + env(safe-area-inset-top));
-  padding-bottom: calc(16px + env(safe-area-inset-bottom));
-  padding-left: calc(16px + env(safe-area-inset-left));
-  padding-right: calc(16px + env(safe-area-inset-right));
+  justify-content: flex-start;
+  padding: 12px;
+  padding-top: calc(10px + env(safe-area-inset-top));
+  padding-bottom: calc(12px + env(safe-area-inset-bottom));
+  padding-left: calc(12px + env(safe-area-inset-left));
+  padding-right: calc(12px + env(safe-area-inset-right));
+  overflow-x: hidden;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
 }
-h1 { font-size: 20px; margin-bottom: 4px; }
-.subtitle { font-size: 13px; color: #9a9892; margin-bottom: 10px; text-align: center; max-width: 420px; }
+h1 { font-size: 20px; margin-bottom: 4px; flex-shrink: 0; }
+.subtitle { font-size: 13px; color: #9a9892; margin-bottom: 10px; text-align: center; max-width: 420px; flex-shrink: 0; }
 #hud {
   display: flex;
   gap: 14px;
@@ -42,15 +46,28 @@ h1 { font-size: 20px; margin-bottom: 4px; }
 }
 @keyframes blink { to { visibility: hidden; } }
 #board {
+  /* Клетка по ширине и высоте экрана, чтобы низ доски не обрезался в Telegram */
+  --cell: min(52px, 11.5vw, 9.2dvh, 9.2vh);
   display: grid;
-  grid-template-columns: repeat(8, min(52px, 10.5vw));
-  grid-template-rows: repeat(8, min(52px, 10.5vw));
-  border: 4px solid #3d3a37;
+  grid-template-columns: repeat(8, var(--cell));
+  grid-template-rows: repeat(8, var(--cell));
+  border: 3px solid #3d3a37;
   border-radius: 8px;
   overflow: hidden;
   user-select: none;
   touch-action: manipulation;
+  flex-shrink: 0;
   box-shadow: 0 8px 28px rgba(0, 0, 0, 0.35), inset 0 0 0 1px rgba(255, 255, 255, 0.04);
+}
+@media (max-height: 720px) {
+  .subtitle { display: none; }
+  h1 { font-size: 16px; margin-bottom: 2px; }
+  #hud { font-size: 13px; padding: 6px 10px; margin-bottom: 6px; gap: 10px; }
+  .daily-bar { margin-bottom: 4px; font-size: 12px; }
+  #board { --cell: min(48px, 11vw, 8.4dvh, 8.4vh); border-width: 2px; }
+  #panel { margin-top: 8px; }
+  #status { font-size: 13px; min-height: 16px; }
+  #footer .credit { font-size: 12px; }
 }
 .sq {
   display: flex;

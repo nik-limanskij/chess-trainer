@@ -35,6 +35,7 @@ const lbBody = document.getElementById("lbBody");
 const lbRank = document.getElementById("lbRank");
 
 let lbPeriod = "all";
+let lbDifficulty = "normal";
 
 function applyTheme(id) {
   const t = THEMES[id] || THEMES.classic;
@@ -209,7 +210,7 @@ document.getElementById("progressBtn").addEventListener("click", () => {
 document.getElementById("progressClose").addEventListener("click", () => closeModal(progressOverlay));
 progressOverlay.addEventListener("click", e => { if (e.target === progressOverlay) closeModal(progressOverlay); });
 
-document.getElementById("lbBtn").addEventListener("click", () => showLeaderboard(lbPeriod));
+document.getElementById("lbBtn").addEventListener("click", () => showLeaderboard(lbPeriod, lbDifficulty));
 document.getElementById("lbClose").addEventListener("click", () => closeModal(lbOverlay));
 lbOverlay.addEventListener("click", e => { if (e.target === lbOverlay) closeModal(lbOverlay); });
 
@@ -217,7 +218,14 @@ document.querySelectorAll("[data-lb-period]").forEach(btn => {
   btn.addEventListener("click", () => {
     lbPeriod = btn.getAttribute("data-lb-period");
     document.querySelectorAll("[data-lb-period]").forEach(b => b.classList.toggle("on", b === btn));
-    showLeaderboard(lbPeriod);
+    showLeaderboard(lbPeriod, lbDifficulty);
+  });
+});
+document.querySelectorAll("[data-lb-diff]").forEach(btn => {
+  btn.addEventListener("click", () => {
+    lbDifficulty = btn.getAttribute("data-lb-diff");
+    document.querySelectorAll("[data-lb-diff]").forEach(b => b.classList.toggle("on", b === btn));
+    showLeaderboard(lbPeriod, lbDifficulty);
   });
 });
 
@@ -267,29 +275,34 @@ function saveSettingsForm() {
   return nickRes.ok ? null : nickRes.msg;
 }
 
-async function showLeaderboard(period) {
-  const p = period || "all";
+async function showLeaderboard(period, difficulty) {
+  const p = period || lbPeriod || "all";
+  const diff = difficulty || lbDifficulty || "normal";
   lbPeriod = p;
+  lbDifficulty = diff;
   document.querySelectorAll("[data-lb-period]").forEach(b => {
     b.classList.toggle("on", b.getAttribute("data-lb-period") === p);
   });
+  document.querySelectorAll("[data-lb-diff]").forEach(b => {
+    b.classList.toggle("on", b.getAttribute("data-lb-diff") === diff);
+  });
   const meta = LB_PERIODS[p] || LB_PERIODS.all;
+  const diffMeta = DIFFICULTIES[diff] || DIFFICULTIES.normal;
   document.getElementById("lbTitle").textContent = "🏆 Топ — " + meta.label;
-  document.getElementById("lbHint").textContent = meta.hint;
+  document.getElementById("lbHint").textContent =
+    meta.hint + " · сложность: " + diffMeta.label + " (сравниваем только одинаковую)";
 
   openModal(lbOverlay);
   lbBody.innerHTML = '<div class="empty">Загружаю рейтинг…</div>';
   lbRank.textContent = "";
 
-  const raw = await fetchLeaderboard(p);
+  const raw = await fetchLeaderboard(p, diff);
   if (raw && raw.error === "need_sql") {
     lbBody.innerHTML =
       '<div class="empty">' +
       "<b>Топ дня/недели пока выключен на сервере.</b><br>" +
       "Автору нужно один раз выполнить SQL из файла " +
-      "<code>supabase/submit_score_guarded.sql</code> " +
-      "(инструкция в <code>ДЛЯ_НИКА.md</code>).<br>" +
-      "Пока смотри вкладку «Общий» — она уже работает." +
+      "<code>supabase/submit_score_guarded.sql</code>." +
       "</div>";
     return;
   }
@@ -297,7 +310,7 @@ async function showLeaderboard(period) {
   const rows = Array.isArray(raw) ? raw : [];
   const top = pinLeader(rows);
   if (!top.length) {
-    lbBody.innerHTML = '<div class="empty">Пока никто не сыграл. Будь первым!</div>';
+    lbBody.innerHTML = '<div class="empty">Пока пусто на этой сложности. Будь первым!</div>';
   } else {
     let html = "<table>";
     top.forEach((row, i) => {
@@ -314,7 +327,7 @@ async function showLeaderboard(period) {
     lbBody.innerHTML = html;
   }
 
-  const rank = await fetchMyRank(tg, p);
+  const rank = await fetchMyRank(tg, p, diff);
   if (rank && rank.excluded) {
     lbRank.textContent = "";
   } else if (rank && rank.rank) {
@@ -393,8 +406,23 @@ document.getElementById("best").textContent = game.getBest() ? `Рекорд: ${
 const st = getStreak();
 document.getElementById("streakLine").textContent = st.count ? `🔥 Серия: ${st.count} дн.` : "";
 
+function fitBoard() {
+  const board = document.getElementById("board");
+  if (!board) return;
+  const topChrome = 150;
+  const bottomChrome = 170;
+  const safe = (window.visualViewport && window.visualViewport.height) || window.innerHeight;
+  const w = Math.min(window.innerWidth - 28, 440);
+  const h = Math.max(200, safe - topChrome - bottomChrome);
+  const cell = Math.floor(Math.min(52, w / 8, h / 8));
+  if (cell >= 28) board.style.setProperty("--cell", cell + "px");
+}
+fitBoard();
+window.addEventListener("resize", fitBoard);
+if (window.visualViewport) window.visualViewport.addEventListener("resize", fitBoard);
+
 if ("serviceWorker" in navigator) {
-  navigator.serviceWorker.register("./sw.js?v=11").then(reg => {
+  navigator.serviceWorker.register("./sw.js?v=12").then(reg => {
     reg.update().catch(() => {});
   }).catch(() => {});
 }

@@ -20,8 +20,10 @@ create table if not exists public.game_scores (
   created_at timestamptz not null default now()
 );
 
+alter table public.game_scores add column if not exists difficulty text not null default 'normal';
 create index if not exists game_scores_created_at_idx on public.game_scores (created_at desc);
 create index if not exists game_scores_player_score_idx on public.game_scores (player_id, score desc);
+create index if not exists game_scores_diff_score_idx on public.game_scores (difficulty, score desc);
 
 -- Серверные сессии партий (анти #1 #4 #5 #9)
 create table if not exists public.game_sessions (
@@ -91,13 +93,17 @@ end;
 $$;
 
 -- Финиш: время и потолки только с сервера.
+drop function if exists public.finish_session(uuid, integer, text, text, integer, integer);
+drop function if exists public.finish_session(uuid, integer, text, text, integer, integer, text);
+
 create or replace function public.finish_session(
   p_token uuid,
   p_score integer,
   p_name text,
   p_photo text,
   p_captures integer default 0,
-  p_moves_count integer default 0
+  p_moves_count integer default 0,
+  p_difficulty text default 'normal'
 )
 returns jsonb
 language plpgsql
@@ -111,11 +117,16 @@ declare
   v_moves integer := greatest(0, coalesce(p_moves_count, 0));
   v_elapsed integer;
   v_max integer := 150;
-  v_cooldown interval := interval '20 seconds';
+  v_cooldown interval := interval '8 seconds';
   v_last timestamptz;
   v_day_count integer;
   v_name text := public.sanitize_name(p_name);
+  v_diff text := lower(coalesce(nullif(trim(p_difficulty), ''), 'normal'));
 begin
+  if v_diff not in ('easy', 'normal', 'hard') then
+    v_diff := 'normal';
+  end if;
+
   if p_token is null then
     return jsonb_build_object('ok', false, 'error', 'no_token');
   end if;
@@ -199,14 +210,14 @@ begin
     updated_at = now()
   where id = v_sess.player_id;
 
-  insert into public.game_scores (player_id, score)
-  values (v_sess.player_id, v_score);
+  insert into public.game_scores (player_id, score, difficulty)
+  values (v_sess.player_id, v_score, v_diff);
 
   update public.game_sessions
   set finished_at = now(), score = v_score, captures = v_caps, moves_count = v_moves
   where token = p_token;
 
-  return jsonb_build_object('ok', true, 'score', v_score, 'elapsed', v_elapsed);
+  return jsonb_build_object('ok', true, 'score', v_score, 'elapsed', v_elapsed, 'difficulty', v_diff);
 end;
 $$;
 
@@ -239,7 +250,17 @@ begin
 end;
 $$;
 
-create or replace function public.leaderboard(p_period text default 'all', p_limit integer default 10)
+drop function if exists public.leaderboard(text, integer);
+drop function if exists public.leaderboard(text, integer, text);
+drop function if exists public.my_rank(bigint, text);
+drop function if exists public.my_rank(bigint, text, text);
+
+-- p_difficulty: easy|normal|hard — топ только среди этой сложности
+create or replace function public.leaderboard(
+  p_period text default 'all',
+  p_limit integer default 10,
+  p_difficulty text default 'normal'
+)
 returns table (
   id bigint,
   name text,
@@ -253,33 +274,34 @@ as $$
 declare
   v_start timestamptz := public.msk_period_start(p_period);
   v_limit integer := greatest(1, least(coalesce(p_limit, 10), 50));
+  v_diff text := lower(coalesce(nullif(trim(p_difficulty), ''), 'normal'));
 begin
-  if v_start is null then
-    return query
-      select p.id, p.name, p.photo_url, p.best_score
-      from public.players p
-      where p.best_score > 0
-        and p.id <> 830703056
-      order by p.best_score desc, p.updated_at asc
-      limit v_limit;
-  else
-    return query
-      select p.id, p.name, p.photo_url, s.best_score
-      from (
-        select gs.player_id, max(gs.score)::integer as best_score
-        from public.game_scores gs
-        where gs.created_at >= v_start
-          and gs.player_id <> 830703056
-        group by gs.player_id
-      ) s
-      join public.players p on p.id = s.player_id
-      order by s.best_score desc, p.name asc
-      limit v_limit;
+  if v_diff not in ('easy', 'normal', 'hard') then
+    v_diff := 'normal';
   end if;
+
+  return query
+    select p.id, p.name, p.photo_url, s.best_score
+    from (
+      select gs.player_id, max(gs.score)::integer as best_score
+      from public.game_scores gs
+      where gs.player_id <> 830703056
+        and coalesce(gs.difficulty, 'normal') = v_diff
+        and (v_start is null or gs.created_at >= v_start)
+      group by gs.player_id
+    ) s
+    join public.players p on p.id = s.player_id
+    where s.best_score > 0
+    order by s.best_score desc, p.name asc
+    limit v_limit;
 end;
 $$;
 
-create or replace function public.my_rank(p_id bigint, p_period text default 'all')
+create or replace function public.my_rank(
+  p_id bigint,
+  p_period text default 'all',
+  p_difficulty text default 'normal'
+)
 returns table (rank integer, total integer, best_score integer)
 language plpgsql
 security definer
@@ -287,40 +309,32 @@ set search_path = public
 as $$
 declare
   v_start timestamptz := public.msk_period_start(p_period);
+  v_diff text := lower(coalesce(nullif(trim(p_difficulty), ''), 'normal'));
 begin
   if p_id = 830703056 then
     return;
   end if;
-
-  if v_start is null then
-    return query
-    with ranked as (
-      select pl.id, pl.best_score,
-             rank() over (order by pl.best_score desc) as r,
-             count(*) over () as t
-      from public.players pl
-      where pl.best_score > 0
-        and pl.id <> 830703056
-    )
-    select r.r::integer, r.t::integer, r.best_score
-    from ranked r where r.id = p_id;
-  else
-    return query
-    with scored as (
-      select gs.player_id as id, max(gs.score)::integer as best_score
-      from public.game_scores gs
-      where gs.created_at >= v_start
-        and gs.player_id <> 830703056
-      group by gs.player_id
-    ), ranked as (
-      select s.id, s.best_score,
-             rank() over (order by s.best_score desc) as r,
-             count(*) over () as t
-      from scored s
-    )
-    select r.r::integer, r.t::integer, r.best_score
-    from ranked r where r.id = p_id;
+  if v_diff not in ('easy', 'normal', 'hard') then
+    v_diff := 'normal';
   end if;
+
+  return query
+  with scored as (
+    select gs.player_id as id, max(gs.score)::integer as best_score
+    from public.game_scores gs
+    where gs.player_id <> 830703056
+      and coalesce(gs.difficulty, 'normal') = v_diff
+      and (v_start is null or gs.created_at >= v_start)
+    group by gs.player_id
+    having max(gs.score) > 0
+  ), ranked as (
+    select s.id, s.best_score,
+           rank() over (order by s.best_score desc) as r,
+           count(*) over () as t
+    from scored s
+  )
+  select r.r::integer, r.t::integer, r.best_score
+  from ranked r where r.id = p_id;
 end;
 $$;
 
@@ -341,9 +355,9 @@ revoke all on table public.game_scores from anon, authenticated;
 revoke all on table public.game_sessions from anon, authenticated;
 
 grant execute on function public.start_session(bigint) to anon, authenticated;
-grant execute on function public.finish_session(uuid, integer, text, text, integer, integer) to anon, authenticated;
+grant execute on function public.finish_session(uuid, integer, text, text, integer, integer, text) to anon, authenticated;
 grant execute on function public.submit_score(bigint, text, text, integer) to anon, authenticated;
-grant execute on function public.leaderboard(text, integer) to anon, authenticated;
-grant execute on function public.my_rank(bigint, text) to anon, authenticated;
+grant execute on function public.leaderboard(text, integer, text) to anon, authenticated;
+grant execute on function public.my_rank(bigint, text, text) to anon, authenticated;
 grant execute on function public.msk_period_start(text) to anon, authenticated;
 grant execute on function public.sanitize_name(text) to anon, authenticated;
