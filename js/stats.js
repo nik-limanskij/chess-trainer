@@ -2,12 +2,12 @@ import {
   SUPABASE_URL, SUPABASE_KEY, EDGE_SCORE_URL,
   MAX_SUBMIT_SCORE, MIN_PLAYED_SEC_FOR_SCORE, EXCLUDED_FROM_LB_TG_IDS
 } from "./config.js";
+import { getNick, saveSessionLog } from "./progress.js";
+import { sanitizeName, validateFinish } from "./anticheat.js";
 
 function isExcludedFromLb(id) {
   return EXCLUDED_FROM_LB_TG_IDS.some(x => Number(x) === Number(id));
 }
-import { getNick, saveSessionLog } from "./progress.js";
-import { sanitizeName, validateFinish } from "./anticheat.js";
 
 function headers() {
   return {
@@ -25,56 +25,61 @@ export function getActiveSessionToken() {
   return activeSessionToken;
 }
 
+async function sleep(ms) {
+  return new Promise(r => setTimeout(r, ms));
+}
+
 export async function startGameSession(tg) {
   if (!tg || !tg.initDataUnsafe || !tg.initDataUnsafe.user) {
     activeSessionToken = null;
     return null;
   }
   const id = Number(tg.initDataUnsafe.user.id);
-  try {
-    // Предпочтительно Edge: id берётся из signed initData (анти подмена p_id)
-    if (EDGE_SCORE_URL && tg.initData) {
-      const r = await fetch(EDGE_SCORE_URL, {
-        method: "POST",
-        headers: headers(),
-        body: JSON.stringify({ action: "start", initData: tg.initData })
-      });
-      if (r.ok) {
-        const data = await r.json();
-        if (data && data.token) {
-          activeSessionToken = data.token;
-          sessionsSupported = true;
-          return activeSessionToken;
+
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      if (EDGE_SCORE_URL && tg.initData) {
+        const r = await fetch(EDGE_SCORE_URL, {
+          method: "POST",
+          headers: headers(),
+          body: JSON.stringify({ action: "start", initData: tg.initData })
+        });
+        if (r.ok) {
+          const data = await r.json();
+          if (data && data.token) {
+            activeSessionToken = data.token;
+            sessionsSupported = true;
+            return activeSessionToken;
+          }
         }
       }
-    }
 
-    const r = await fetch(SUPABASE_URL + "/rest/v1/rpc/start_session", {
-      method: "POST",
-      headers: headers(),
-      body: JSON.stringify({ p_id: id })
-    });
-    if (!r.ok) {
-      sessionsSupported = false;
-      activeSessionToken = null;
-      return null;
-    }
-    const token = await r.json();
-    activeSessionToken = typeof token === "string" ? token.replace(/"/g, "") : token;
-    sessionsSupported = true;
-    return activeSessionToken;
-  } catch (_) {
-    sessionsSupported = false;
-    activeSessionToken = null;
-    return null;
+      const r = await fetch(SUPABASE_URL + "/rest/v1/rpc/start_session", {
+        method: "POST",
+        headers: headers(),
+        body: JSON.stringify({ p_id: id })
+      });
+      if (r.ok) {
+        const token = await r.json();
+        activeSessionToken = typeof token === "string" ? token.replace(/"/g, "") : token;
+        sessionsSupported = true;
+        return activeSessionToken;
+      }
+    } catch (_) { /* retry */ }
+    await sleep(350 * (attempt + 1));
   }
+
+  sessionsSupported = false;
+  activeSessionToken = null;
+  return null;
 }
 
 async function finishViaSession(p_id, p_name, p_photo, p_score, meta) {
   const token = activeSessionToken;
   if (!token) return { ok: false, error: "no_token" };
+  activeSessionToken = null;
 
-  const body = {
+  const base = {
     p_token: token,
     p_score: Number(p_score) || 0,
     p_name: sanitizeName(p_name),
@@ -83,13 +88,21 @@ async function finishViaSession(p_id, p_name, p_photo, p_score, meta) {
     p_moves_count: Number(meta.movesCount) || 0
   };
 
-  const r = await fetch(SUPABASE_URL + "/rest/v1/rpc/finish_session", {
+  let r = await fetch(SUPABASE_URL + "/rest/v1/rpc/finish_session", {
     method: "POST",
     headers: headers(),
-    body: JSON.stringify(body),
+    body: JSON.stringify(Object.assign({}, base, { p_difficulty: meta.difficulty || "normal" })),
     keepalive: true
   });
-  activeSessionToken = null;
+  if (!r.ok) {
+    // Старая сигнатура без p_difficulty
+    r = await fetch(SUPABASE_URL + "/rest/v1/rpc/finish_session", {
+      method: "POST",
+      headers: headers(),
+      body: JSON.stringify(base),
+      keepalive: true
+    });
+  }
   if (!r.ok) return { ok: false, error: "http_" + r.status };
   return r.json();
 }
@@ -121,7 +134,8 @@ export async function sendStats(p_id, p_name, p_photo, p_score, tg, session) {
       ? session.movesCount
       : (session && session.moves
         ? session.moves.filter(m => m.kind === "capture" || m.kind === "move").length
-        : 0)
+        : 0),
+    difficulty: (session && session.difficulty) || "normal"
   };
 
   try {
@@ -139,13 +153,13 @@ export async function sendStats(p_id, p_name, p_photo, p_score, tg, session) {
             sessionToken: activeSessionToken,
             session: session || null,
             captures: meta.captures,
-            movesCount: meta.movesCount
+            movesCount: meta.movesCount,
+            difficulty: meta.difficulty
           }),
           keepalive: true
         });
         let data = null;
         try { data = await r.json(); } catch (_) { data = null; }
-        // Edge часто отвечает HTTP 200 даже когда finish_session вернул ok:false и сжёг токен
         const edgeOk = r.ok && data && data.ok !== false &&
           (score === 0 || !data.result || data.result.ok !== false);
         if (edgeOk) {
@@ -160,9 +174,8 @@ export async function sendStats(p_id, p_name, p_photo, p_score, tg, session) {
       return res && res.ok !== false ? { ok: true, via: "session", res } : { ok: false, res };
     }
 
-    // install (0) или SQL сессий ещё нет / нет токена
     await legacySubmit(p_id, name, p_photo, score);
-    return { ok: score === 0, via: "legacy" };
+    return { ok: score === 0, via: "legacy", error: score > 0 ? "no_token" : null };
   } catch (e) {
     return { ok: false, error: String(e && e.message || e) };
   }
@@ -170,13 +183,13 @@ export async function sendStats(p_id, p_name, p_photo, p_score, tg, session) {
 
 export function reportInstall(tg) {
   if (!tg || !tg.initDataUnsafe || !tg.initDataUnsafe.user) return;
+  if (isExcludedFromLb(tg.initDataUnsafe.user.id)) return;
   const u = tg.initDataUnsafe.user;
   const name = getNick() || u.first_name;
   setTimeout(() => sendStats(u.id, name, u.photo_url, 0, tg, null), 300);
 }
 
 export async function reportScore(tg, opts) {
-  // Без Telegram-пользователя ненулевой score не отправляем
   if (!tg || !tg.initDataUnsafe || !tg.initDataUnsafe.user) return { ok: false, error: "no_tg" };
 
   const u = tg.initDataUnsafe.user;
@@ -193,6 +206,7 @@ export async function reportScore(tg, opts) {
     ? opts.capturesCount
     : moves.filter(m => m.kind === "capture").length;
   const movesCount = moves.filter(m => m.kind === "capture" || m.kind === "move").length;
+  const difficulty = opts.difficulty || "normal";
 
   const checked = validateFinish({
     elapsedSec: playedSec,
@@ -215,25 +229,29 @@ export async function reportScore(tg, opts) {
     lost: opts.lost,
     score: s,
     capturesCount,
-    movesCount
+    movesCount,
+    difficulty
   };
   saveSessionLog(session);
 
-  // Вне рейтинга: локальный прогресс есть, на сервер очки не шлём
   if (isExcludedFromLb(u.id)) {
     return { ok: true, via: "excluded" };
   }
 
-  // Дождаться старта сессии, если ещё летит
+  if (s <= 0) {
+    return { ok: true, via: "zero_score" };
+  }
+
   if (opts.waitSession && typeof opts.waitSession.then === "function") {
     try { await opts.waitSession; } catch (_) { /* ignore */ }
   }
 
-  return sendStats(u.id, name, u.photo_url, s, tg, {
-    ...session,
-    capturesCount,
-    movesCount: session.movesCount
-  });
+  // Если старт сессии не удался в начале партии — ещё одна попытка (рейтинг всё равно может отклонить too_fast)
+  if (!activeSessionToken) {
+    await startGameSession(tg);
+  }
+
+  return sendStats(u.id, name, u.photo_url, s, tg, session);
 }
 
 export function pinLeader(rows) {
@@ -242,12 +260,25 @@ export function pinLeader(rows) {
     .slice(0, 10);
 }
 
-async function fetchLeaderboardRpc(period) {
-  const r = await fetch(SUPABASE_URL + "/rest/v1/rpc/leaderboard", {
+async function fetchLeaderboardRpc(period, difficulty) {
+  const body = {
+    p_period: period,
+    p_limit: 20,
+    p_difficulty: difficulty || "normal"
+  };
+  let r = await fetch(SUPABASE_URL + "/rest/v1/rpc/leaderboard", {
     method: "POST",
     headers: headers(),
-    body: JSON.stringify({ p_period: period, p_limit: 20 })
+    body: JSON.stringify(body)
   });
+  if (!r.ok) {
+    // старый RPC без p_difficulty
+    r = await fetch(SUPABASE_URL + "/rest/v1/rpc/leaderboard", {
+      method: "POST",
+      headers: headers(),
+      body: JSON.stringify({ p_period: period, p_limit: 20 })
+    });
+  }
   if (!r.ok) throw new Error("rpc " + r.status);
   const data = await r.json();
   if (!Array.isArray(data)) throw new Error("bad rpc");
@@ -262,10 +293,10 @@ async function fetchLeaderboardLegacy() {
   return r.json();
 }
 
-export async function fetchLeaderboard(period) {
+export async function fetchLeaderboard(period, difficulty) {
   const p = period || "all";
   try {
-    return await fetchLeaderboardRpc(p);
+    return await fetchLeaderboardRpc(p, difficulty || "normal");
   } catch (_) {
     if (p === "all") {
       try { return await fetchLeaderboardLegacy(); }
@@ -275,16 +306,27 @@ export async function fetchLeaderboard(period) {
   }
 }
 
-export async function fetchMyRank(tg, period) {
+export async function fetchMyRank(tg, period, difficulty) {
   if (!tg || !tg.initDataUnsafe || !tg.initDataUnsafe.user) return null;
   const id = tg.initDataUnsafe.user.id;
   if (isExcludedFromLb(id)) return { excluded: true };
   try {
-    const r = await fetch(SUPABASE_URL + "/rest/v1/rpc/my_rank", {
+    let r = await fetch(SUPABASE_URL + "/rest/v1/rpc/my_rank", {
       method: "POST",
       headers: headers(),
-      body: JSON.stringify({ p_id: Number(id), p_period: period || "all" })
+      body: JSON.stringify({
+        p_id: Number(id),
+        p_period: period || "all",
+        p_difficulty: difficulty || "normal"
+      })
     });
+    if (!r.ok) {
+      r = await fetch(SUPABASE_URL + "/rest/v1/rpc/my_rank", {
+        method: "POST",
+        headers: headers(),
+        body: JSON.stringify({ p_id: Number(id), p_period: period || "all" })
+      });
+    }
     if (!r.ok) return null;
     const rows = await r.json();
     return Array.isArray(rows) && rows[0] ? rows[0] : null;

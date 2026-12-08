@@ -6,7 +6,7 @@ export const AC = {
   MAX_SCORE: 150,
   PTS_PER_SEC: 5,
   MAX_PER_CAPTURE: 9,
-  COOLDOWN_SEC: 20,
+  COOLDOWN_SEC: 8,
   DAY_CAP: 30
 };
 
